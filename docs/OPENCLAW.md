@@ -80,8 +80,12 @@ The record contains `at`, `principal`, `op`, `bankId` and `outcome`. On failure,
 Memory Router can block a recall response because of its content policy.
 For the blocked banks, the plugin logs a `failure` record with `errorClass` `content_blocked`. The `success` record contains only the other banks.
 The plugin also logs the warning `recall withheld by the router content policy: banks: <banks>`.
-The injected context and the result of `agent_knowledge_recall` contain this notice:
-`Memory from bank <bank> was withheld by the router's content policy. This is not an empty result.`
+The injected context and the result of `agent_knowledge_recall` contain this notice.
+
+```text
+Memory from bank <bank> was withheld by the router's content policy. This is not an empty result.
+```
+
 The notice gives bank names only. The plugin discards the content of a blocked response.
 
 Package versions vary by release. [Instructions for releases](RELEASING.md) describe source builds, SHA-256 pins and Nix hashes.

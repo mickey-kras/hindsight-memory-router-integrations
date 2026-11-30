@@ -138,11 +138,18 @@ The write bank needs both scopes. A reflect 403 on the write bank fails the hook
 The error and the `reflect_failed` diagnostic record status 403 for reflect.
 
 Memory Router can block a recall or reflect response because of its content policy. A blocked response is not an empty bank.
-The integration returns the results from the other banks and adds a notice that gives the bank names:
-`Memory from bank <bank> was withheld by the router's content policy. This is not an empty result.`
-For reflect, the notice starts with `Reflect answer from bank <bank>` and ends with `This is not an empty answer.`
+The integration returns the results from the other banks and adds a notice with the bank names.
+The first line is the notice for recall. The second line is the notice for reflect.
+
+```text
+Memory from bank <bank> was withheld by the router's content policy. This is not an empty result.
+Reflect answer from bank <bank> was withheld by the router's content policy. This is not an empty answer.
+```
+
 The notice is in the hook context and in the result of the reflect tool. It never contains blocked content.
-If the router blocks the reflect answer of each bank that answers, reflect fails with the notice as the error.
+Sometimes the router blocks the reflect answer of each bank that gives an answer.
+Then reflect fails, and the error message is the notice.
+
 The `reflect_failed` diagnostic then records status 502. The hook tries the page and recall fallback.
 The `recall_withheld` and `reflect_withheld` diagnostics record the number of blocked banks in `count`. They record no bank names.
 
