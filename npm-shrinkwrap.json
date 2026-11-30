@@ -1,17 +1,17 @@
 {
   "name": "@mickey-kras/hindsight-memory-router-openclaw",
-  "version": "0.14.17",
+  "version": "0.14.18",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@mickey-kras/hindsight-memory-router-openclaw",
-      "version": "0.14.17",
+      "version": "0.14.18",
       "license": "MIT",
       "dependencies": {
         "@vectorize-io/hindsight-agent-sdk": "0.1.1",
         "@vectorize-io/hindsight-client": "1.2.3",
-        "fs-native-extensions": "^1.5.1"
+        "fs-native-extensions": "1.5.4"
       },
       "devDependencies": {
         "@biomejs/biome": "2.6.8",
