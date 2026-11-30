@@ -1,7 +1,7 @@
 import type { RouterClient } from "./authenticated-client-factory.js";
 import { formatRecallItem, type RecallItem, recallItemText } from "./recall-item.js";
 import { isAuthorizationError, isTransientRequestError } from "./request-error.js";
-import { BankScopeDeniedError, RouterRequestError } from "./router-transport.js";
+import { BankScopeDeniedError, isUnsafeResponseError, RouterRequestError } from "./router-transport.js";
 
 export type { RecallItem } from "./recall-item.js";
 
@@ -23,6 +23,19 @@ export interface CoordinatedRecallResult {
   results: RecallItem[];
   partial: boolean;
   failedBanks: string[];
+  /** Banks whose response the router withheld under its content policy. Their content is never returned. */
+  blockedBanks: string[];
+}
+
+/**
+ * The fixed text that tells a person or an agent that the router withheld a response.
+ * It contains bank names only, never response content.
+ */
+export function withheldNotice(operation: ReadOperation, banks: readonly string[]): string {
+  const names = `${banks.length === 1 ? "bank" : "banks"} ${banks.join(", ")}`;
+  return operation === "reflect"
+    ? `Reflect answer from ${names} was withheld by the router's content policy. This is not an empty answer.`
+    : `Memory from ${names} was withheld by the router's content policy. This is not an empty result.`;
 }
 
 export class RecallAuthorizationError extends Error {
@@ -63,6 +76,7 @@ function estimateTokens(item: RecallItem): number {
 interface BankRecallResult {
   bank: string;
   results: RecallItem[];
+  blocked: boolean;
 }
 
 interface BankItem {
@@ -70,10 +84,16 @@ interface BankItem {
   item: RecallItem;
 }
 
-function validateRecallResults(response: unknown): RecallItem[] {
+function validateRecallResults(response: unknown): { results: RecallItem[]; blocked: boolean } {
   if (typeof response !== "object" || response === null || Array.isArray(response)) {
     throw new RouterRequestError(502);
   }
+  // Only the boolean true marks a blocked response. A blocked response never supplies results.
+  if ("blocked" in response && response.blocked === true) return { results: [], blocked: true };
+  return { results: validateResultItems(response), blocked: false };
+}
+
+function validateResultItems(response: object): RecallItem[] {
   const results: unknown = "results" in response ? response.results : undefined;
   if (results === undefined) return [];
   if (
@@ -88,12 +108,14 @@ function validateRecallResults(response: unknown): RecallItem[] {
 }
 
 // A bank-scoped denial skips only that bank. Any other authorization failure discards every result.
+// A response that the router blocked skips only that bank and is reported apart from failures.
 function mergeSettledResults(
   settled: PromiseSettledResult<BankRecallResult>[],
   banks: readonly string[],
   operation: ReadOperation,
-): { merged: BankItem[]; failedBanks: string[] } {
+): { merged: BankItem[]; failedBanks: string[]; blockedBanks: string[] } {
   const failedBanks: string[] = [];
+  const blockedBanks: string[] = [];
   const deniedBanks: string[] = [];
   const representatives = new Map<string, BankItem>();
   settled.forEach((outcome, index) => {
@@ -105,8 +127,16 @@ function mergeSettledResults(
         return;
       }
       if (isAuthorizationError(outcome.reason)) throw new RecallAuthorizationError(bank, operation);
+      if (isUnsafeResponseError(outcome.reason)) {
+        blockedBanks.push(bank);
+        return;
+      }
       if (!isTransientRequestError(outcome.reason)) throw outcome.reason;
       failedBanks.push(bank);
+      return;
+    }
+    if (outcome.value.blocked) {
+      blockedBanks.push(bank);
       return;
     }
     for (const item of outcome.value.results) {
@@ -119,7 +149,7 @@ function mergeSettledResults(
     }
   });
   if (deniedBanks.length === banks.length) throw new RecallAuthorizationError(deniedBanks[0], operation);
-  return { merged: [...representatives.values()], failedBanks };
+  return { merged: [...representatives.values()], failedBanks, blockedBanks };
 }
 
 function compareBankItems(a: BankItem, b: BankItem): number {
@@ -151,7 +181,7 @@ export class RecallCoordinator {
   async recall(client: RouterClient, request: CoordinatedRecallRequest): Promise<CoordinatedRecallResult> {
     const banks = request.banks;
     if (banks.length === 0) {
-      return { results: [], partial: false, failedBanks: [] };
+      return { results: [], partial: false, failedBanks: [], blockedBanks: [] };
     }
     if (!Number.isSafeInteger(request.timeoutMs) || request.timeoutMs <= 0) {
       throw new RangeError("recall timeout must be a positive integer");
@@ -179,14 +209,14 @@ export class RecallCoordinator {
         const timeout = timeoutAfter(remaining, controller);
         try {
           const response = await Promise.race([call, timeout.promise]);
-          return { bank, results: validateRecallResults(response) };
+          return { bank, ...validateRecallResults(response) };
         } finally {
           clearTimeout(timeout.timer);
         }
       }),
     );
 
-    const { merged, failedBanks } = mergeSettledResults(settled, banks, request.operation ?? "recall");
+    const { merged, failedBanks, blockedBanks } = mergeSettledResults(settled, banks, request.operation ?? "recall");
 
     merged.sort(compareBankItems);
 
@@ -195,6 +225,6 @@ export class RecallCoordinator {
       request.maxTokens,
     );
 
-    return { results, partial: failedBanks.length > 0, failedBanks };
+    return { results, partial: failedBanks.length > 0, failedBanks, blockedBanks };
   }
 }

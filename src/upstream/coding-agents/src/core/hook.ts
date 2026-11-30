@@ -32,7 +32,7 @@ import { diag, diagFilePath, readHookEvent } from "./diag";
 import { log, setLogLevel } from "./log";
 import { startBackgroundSeed } from "./seed";
 import type { ClientOpts } from "./hindsight";
-import { HindsightClient, ReflectError } from "./hindsight";
+import { HindsightClient, ReflectError, ReflectWithheldError } from "./hindsight";
 import { brandWord } from "./brand";
 import {
   buildReflectQuery,
@@ -266,6 +266,9 @@ export async function buildHookOutput(args: {
   let reflectFailed = false;
   // Set when reflect timed out / 5xx'd and a retrieval-only fallback supplied the memory instead.
   let fallback: string | null | undefined;
+  // Router deviation: set when the router's content policy withheld the reflect answer. The agent
+  // gets this fixed notice, so it does not conclude that the bank has no memory.
+  let withheld: string | undefined;
   const deferInitialReflect = cached.deferInitialReflect === true;
   if (deferInitialReflect) {
     // A new bank has no useful history yet. Do not burn the once-per-session synthesis on prompt
@@ -333,6 +336,7 @@ export async function buildHookOutput(args: {
           ? ""
           : resolveInjection(undefined, reflectAttempts);
       reflectFailed = true;
+      if (e instanceof ReflectWithheldError) withheld = e.message;
       log.warn(harness, "reflect failed — session runs without memory", {
         error: e,
       });
@@ -386,6 +390,7 @@ export async function buildHookOutput(args: {
   // as random noise once the session drifts, and the agent holds hindsight_reflect for a FRESH
   // pass if compaction or drift makes it need memory again.
   if (reflectAnswer && reflectRanThisTurn) blocks.push(buildSystemInjection(reflectAnswer, cfg.toolPrefix));
+  if (withheld) blocks.push(`<hindsight_memory>\n${withheld}\n</hindsight_memory>`);
   // Knowledge pages are NOT auto-injected: the agent pulls them through
   // hindsight_search_knowledge_pages when a question warrants it — an unprompted injection on
   // every turn (even a plain "yes") read as phantom research. The roster below keeps the tool

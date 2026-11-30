@@ -25,6 +25,16 @@ It does not support wildcards, dynamic banks, fallback identities or fallback cr
   A reflect 403 on a bank in `additionalReadBanks` skips that bank and reports it in `failedBanks`. The credential stays usable.
   The write bank needs both scopes. A reflect 403 on the write bank fails the read and blocks the credential.
   If all banks deny reflect, reflect fails with an authorization error that names reflect.
+- Memory Router can block a response because of its content policy. A blocked response is not an empty bank.
+  A blocked recall has HTTP 200, an empty `results` list and `"blocked": true`. Only the boolean `true` marks a blocked recall.
+  A blocked reflect has HTTP 502 and the error code `hindsight_unsafe_response`. The client reads only this code from the body.
+  The client reports each blocked bank in `blockedBanks`, not in `failedBanks`. It returns the results from the other banks.
+  The client never returns content from a blocked response.
+  Tool results and injected context contain a notice that gives the bank names:
+  `Memory from bank <bank> was withheld by the router's content policy. This is not an empty result.`
+  For reflect, the notice starts with `Reflect answer from bank <bank>` and ends with `This is not an empty answer.`
+  If the router blocks the reflect answer of each bank that answers, reflect fails with this notice as the error.
+  An administrator can examine the blocked content in the quarantine queue of Memory Router.
 
   Network failures include disconnects during reads of a successful response body. Malformed JSON and programming errors remain non-transient.
 - The client treats reads of banks, configurations and pages as read operations. Scope checks still belong to Memory Router.

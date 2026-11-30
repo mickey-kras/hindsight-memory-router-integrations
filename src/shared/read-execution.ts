@@ -34,11 +34,12 @@ export async function readAcrossBanks(
         const data = (await response.json()) as {
           text?: string;
           results?: RecallItem[];
+          blocked?: unknown;
         };
         if (operation === "reflect") {
           return { results: data.text ? [{ text: data.text }] : [] };
         }
-        return { results: data.results };
+        return { results: data.results, blocked: data.blocked };
       },
     },
     {

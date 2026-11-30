@@ -318,6 +318,78 @@ describe("bank isolation", () => {
   });
 });
 
+describe("router unsafe-response code", () => {
+  const SECRET = "blocked secret content";
+  const unsafe = (status = 502, body: unknown = { error: "hindsight_unsafe_response", message: SECRET }) =>
+    new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+
+  it("reads only the fixed code from a 502 body and hides the message", async () => {
+    const { client } = transport(vi.fn<typeof fetch>().mockImplementation(async () => unsafe()));
+    const error = await client.request(client.bankUrl("A", "/reflect"), { method: "POST", body: "{}" }).catch((e) => e);
+    expect(error).toBeInstanceOf(RouterRequestError);
+    expect(error).toMatchObject({ statusCode: 502, code: "hindsight_unsafe_response" });
+    expect(error.message).toBe("memory request failed (502)");
+    expect(JSON.stringify(error)).not.toContain(SECRET);
+    expect(client.hasCredentials()).toBe(true);
+  });
+
+  it.each([
+    ["another code", unsafe(502, { error: "hindsight_http_error", message: SECRET })],
+    ["a code of the wrong type", unsafe(502, { error: ["hindsight_unsafe_response"] })],
+    ["a body that is not JSON", unsafe(502, "hindsight_unsafe_response")],
+    ["a body that is not an object", unsafe(502, '"hindsight_unsafe_response"')],
+    ["an oversized body", unsafe(502, { error: "hindsight_unsafe_response", message: "x".repeat(2048) })],
+    ["an empty body", new Response(null, { status: 502 })],
+    ["another status", unsafe(500)],
+  ])("gives no code for %s", async (_name, response) => {
+    const { client } = transport(vi.fn<typeof fetch>().mockResolvedValue(response));
+    const error = await client.request(client.bankUrl("A", "/reflect"), { method: "POST", body: "{}" }).catch((e) => e);
+    expect(error).toBeInstanceOf(RouterRequestError);
+    expect(error.code).toBeUndefined();
+    expect(error.statusCode).toBe(response.status);
+  });
+
+  it("does not wait for a stalled 502 body after the caller aborts", async () => {
+    const caller = new AbortController();
+    const reason = new Error("caller cancellation");
+    const body = new ReadableStream<Uint8Array>({ pull: () => caller.abort(reason) });
+    const { client } = transport(vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { status: 502 })));
+    await expect(client.request(client.bankUrl("A"), { signal: caller.signal })).rejects.toBe(reason);
+  });
+
+  it("reports a blocked reflect bank and returns the answers of other banks", async () => {
+    const send = vi.fn<typeof fetch>(async (input) =>
+      String(input).includes("/banks/B/") ? unsafe() : Response.json({ text: `answer ${String(input).at(-9)}` }),
+    );
+    const { client } = transport(send);
+    const result = await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 100, maxTokens: 100 });
+    expect(result).toEqual({
+      results: [{ text: "answer A" }, { text: "answer C" }],
+      partial: false,
+      failedBanks: [],
+      blockedBanks: ["B"],
+    });
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+    expect(client.hasCredentials()).toBe(true);
+  });
+
+  it("reports blocked recall banks and returns the results of other banks", async () => {
+    const send = vi.fn<typeof fetch>(async (input) =>
+      String(input).includes("/banks/B/")
+        ? Response.json({ results: [{ text: SECRET }], blocked: true })
+        : Response.json({ results: [{ text: "kept", score: 1 }], blocked: "true" }),
+    );
+    const { client } = transport(send);
+    const result = await readAcrossBanks(client, "recall", { query: "q" }, { timeoutMs: 100, maxTokens: 100 });
+    expect(result).toEqual({
+      results: [{ text: "kept", score: 1 }],
+      partial: false,
+      failedBanks: [],
+      blockedBanks: ["B"],
+    });
+  });
+});
+
 describe("multi-bank read execution", () => {
   it("merges and deduplicates only assigned banks", async () => {
     const send = vi
@@ -374,6 +446,7 @@ describe("multi-bank read execution", () => {
       results: [{ text: "write bank memory" }],
       partial: true,
       failedBanks: ["B", "C"],
+      blockedBanks: [],
     });
     expect(client.hasCredentials()).toBe(true);
     const recall = await readAcrossBanks(client, "recall", { query: "q" }, { timeoutMs: 100, maxTokens: 100 });

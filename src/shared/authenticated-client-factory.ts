@@ -33,7 +33,7 @@ export interface RouterClient {
       preferObservations?: boolean;
       signal?: AbortSignal;
     },
-  ): Promise<{ results?: unknown[] }>;
+  ): Promise<{ results?: unknown[]; blocked?: unknown }>;
 }
 
 export type ClientConstructor = (options: {
@@ -161,7 +161,7 @@ export class AuthenticatedClientFactory {
             prefer_observations: options?.preferObservations,
           }),
         });
-        return response.json() as Promise<{ results?: unknown[] }>;
+        return response.json() as Promise<{ results?: unknown[]; blocked?: unknown }>;
       },
     };
   }

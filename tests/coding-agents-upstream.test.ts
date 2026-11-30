@@ -839,6 +839,132 @@ it("keeps successful partial reflection and does not trigger fallback for empty 
   expect(send).toHaveBeenCalledTimes(4);
 });
 
+const BLOCKED_SECRET = "blocked secret content";
+const unsafeResponse = () =>
+  Response.json({ error: "hindsight_unsafe_response", message: BLOCKED_SECRET }, { status: 502 });
+function diagEvents(dir: string) {
+  const path = join(dir, "diag.jsonl");
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+it("fails reflect with a clear message when the router withholds the answer of every bank", async () => {
+  const dir = setup();
+  vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+    String(url).endsWith("/reflect") ? unsafeResponse() : Response.json({ results: [], roots: [] }),
+  );
+  const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+  const error = await client.reflect("query", { timeoutMs: 100 }).catch((e: unknown) => e);
+  expect(error).toMatchObject({
+    name: "ReflectWithheldError",
+    status: 502,
+    permanent: false,
+    message: "Reflect answer from banks A, B was withheld by the router's content policy. This is not an empty answer.",
+  });
+  expect(() => client.assertAuthorized()).not.toThrow();
+  const reflect = required(
+    buildKnowledgeTools(client, "A", { harness: "codex" }).find((tool) => tool.name === "hindsight_reflect"),
+    "hindsight_reflect",
+  );
+  const answer = await reflect.handler({ query: "why" });
+  expect(answer.isError).toBe(true);
+  expect(JSON.parse(answer.content[0].text)).toEqual({
+    error: "Reflect answer from banks A, B was withheld by the router's content policy. This is not an empty answer.",
+  });
+  const result = await buildHookOutput({
+    harness: "codex",
+    prompt: "query",
+    cfg: resolveConfig({ autoReflect: true }),
+    client,
+    cacheFile: join(dir, "cache.json"),
+  });
+  expect(result.context).toContain(
+    "<hindsight_memory>\nReflect answer from banks A, B was withheld by the router's content policy. This is not an empty answer.\n</hindsight_memory>",
+  );
+  const events = diagEvents(dir);
+  expect(events).toContainEqual(expect.objectContaining({ event: "reflect_withheld", harness: "codex", count: 2 }));
+  expect(events).toContainEqual(expect.objectContaining({ event: "reflect_failed", status: 502 }));
+  expect(JSON.stringify([error, answer, result, events])).not.toContain(BLOCKED_SECRET);
+  expect(JSON.stringify(events)).not.toMatch(/"(A|B)"|banks? [AB]/);
+});
+
+it("keeps the reflect answer of another bank and adds the withheld notice", async () => {
+  const dir = setup();
+  vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const target = String(url);
+    if (target.endsWith("/banks/B/reflect")) return unsafeResponse();
+    if (target.endsWith("/reflect")) return Response.json({ text: "write bank memory" });
+    return Response.json({ roots: [] });
+  });
+  const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+  expect(await client.reflect("query", { timeoutMs: 100 })).toBe(
+    "write bank memory\n\nReflect answer from bank B was withheld by the router's content policy. This is not an empty answer.",
+  );
+  const result = await buildHookOutput({
+    harness: "codex",
+    prompt: "query",
+    cfg: resolveConfig({ autoReflect: true }),
+    client,
+    cacheFile: join(dir, "cache.json"),
+  });
+  expect(result.context).toContain("write bank memory");
+  expect(result.context).toContain("Reflect answer from bank B was withheld by the router's content policy.");
+  expect(JSON.stringify(result)).not.toContain(BLOCKED_SECRET);
+  expect(diagEvents(dir)).toContainEqual(expect.objectContaining({ event: "reflect_withheld", count: 1 }));
+});
+
+it("reports a plain 502 reflect failure without the withheld message", async () => {
+  setup();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ error: "hindsight_http_error", message: BLOCKED_SECRET }, { status: 502 }),
+  );
+  const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+  await expect(client.reflect("query", { timeoutMs: 100 })).rejects.toMatchObject({
+    name: "ReflectError",
+    status: 503,
+    message: "reflection unavailable for all assigned banks",
+  });
+});
+
+it("injects the withheld notice for a blocked recall and ignores a blocked value of the wrong type", async () => {
+  const dir = setup();
+  vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+  let blocked: unknown = true;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const target = String(url);
+    if (target.endsWith("/banks/B/memories/recall"))
+      return Response.json({ results: [{ text: BLOCKED_SECRET, score: 1 }], blocked });
+    if (target.endsWith("/memories/recall")) return Response.json({ results: [{ text: "recalled", score: 0.5 }] });
+    return Response.json({ roots: [] });
+  });
+  const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+  expect(await client.recallObservations("query", { timeoutMs: 100 })).toEqual([
+    "recalled",
+    "Memory from bank B was withheld by the router's content policy. This is not an empty result.",
+  ]);
+  const result = await buildHookOutput({
+    harness: "codex",
+    prompt: "query",
+    cfg: resolveConfig({ autoInject: "recall" }),
+    client,
+    cacheFile: join(dir, "cache.json"),
+  });
+  expect(result.context).toContain("- recalled");
+  expect(result.context).toContain(
+    "- Memory from bank B was withheld by the router's content policy. This is not an empty result.",
+  );
+  const events = diagEvents(dir);
+  expect(events).toContainEqual(expect.objectContaining({ event: "recall_withheld", harness: "codex", count: 1 }));
+  expect(JSON.stringify([result, events])).not.toContain(BLOCKED_SECRET);
+  blocked = "true";
+  expect(await client.recallObservations("query", { timeoutMs: 100 })).toEqual([BLOCKED_SECRET, "recalled"]);
+});
+
 it("translates router rate limits into bounded coding retain recovery errors", async () => {
   setup();
   vi.spyOn(globalThis, "fetch").mockImplementation(

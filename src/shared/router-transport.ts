@@ -3,13 +3,65 @@ import { AccessDeniedError, type BankAccess, classifyOperation, requireBank, vis
 import { TOKEN_FORMAT_PATTERN } from "./patterns.js";
 import { validateRouterUrl } from "./router-url.js";
 
+/** The router error code for a provider response that its content policy blocked. */
+export const UNSAFE_RESPONSE_CODE = "hindsight_unsafe_response";
+
 export class RouterRequestError extends Error {
   constructor(
     readonly statusCode: number,
     readonly retryAfterMs = 0,
+    /** Set only for a known router error code. The message and other body fields stay hidden. */
+    readonly code?: typeof UNSAFE_RESPONSE_CODE,
   ) {
     super(`memory request failed (${statusCode})`);
     this.name = "RouterRequestError";
+  }
+}
+
+export function isUnsafeResponseError(error: unknown): boolean {
+  return error instanceof RouterRequestError && error.statusCode === 502 && error.code === UNSAFE_RESPONSE_CODE;
+}
+
+const MAX_ERROR_CODE_BYTES = 1024;
+const ERROR_CODE_READ_MS = 2000;
+
+/**
+ * Reads a bounded 502 body and returns only the fixed unsafe-response code.
+ * All other body content is discarded, so error text never reaches a caller or a log.
+ * A slow, oversized or malformed body gives no code. The caller then reports a plain 502.
+ */
+async function unsafeResponseCode(
+  response: Response,
+  signal: AbortSignal | null | undefined,
+): Promise<typeof UNSAFE_RESPONSE_CODE | undefined> {
+  if (response.status !== 502 || !response.body) return undefined;
+  const reader = response.body.getReader();
+  const deadline = AbortSignal.timeout(ERROR_CODE_READ_MS);
+  const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const stopped = new Promise<never>((_, reject) => {
+    stop.addEventListener("abort", () => reject(stop.reason), { once: true });
+  });
+  stopped.catch(() => undefined);
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    stop.throwIfAborted();
+    while (true) {
+      const part = await Promise.race([reader.read(), stopped]);
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > MAX_ERROR_CODE_BYTES) return undefined;
+      text += decoder.decode(part.value, { stream: true });
+    }
+    const data: unknown = JSON.parse(text + decoder.decode());
+    const code = data !== null && typeof data === "object" && "error" in data ? data.error : undefined;
+    return code === UNSAFE_RESPONSE_CODE ? UNSAFE_RESPONSE_CODE : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    // Observe cleanup failures without waiting for an underlying source to finish.
+    void reader.cancel().catch(() => undefined);
   }
 }
 
@@ -225,10 +277,13 @@ export class RouterTransport {
     }
     // Never expose server error bodies, which may echo credentials or bank existence.
     if (!response.ok && (response.status !== 404 || method !== "GET")) {
-      response.body?.cancel().catch(() => undefined);
+      const code = await unsafeResponseCode(response, init.signal);
+      init.signal?.throwIfAborted();
+      if (response.status !== 502) response.body?.cancel().catch(() => undefined);
       throw new RouterRequestError(
         response.status,
         response.status === 429 ? boundedRetryAfterMs(response.headers.get("retry-after")) : 0,
+        code,
       );
     }
     if (listing && response.ok) {
