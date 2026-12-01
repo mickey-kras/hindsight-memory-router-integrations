@@ -10,6 +10,7 @@ import { applyBankConfig, loadConfig, resolveConfig } from "../src/upstream/codi
 import { HindsightClient, RateLimitedError } from "../src/upstream/coding-agents/src/core/hindsight";
 import { buildHookOutput } from "../src/upstream/coding-agents/src/core/hook";
 import { buildKnowledgeTools } from "../src/upstream/coding-agents/src/core/knowledge-tools";
+import { buildRetain } from "../src/upstream/coding-agents/src/core/retain-hook";
 import { readSessionCache, writeSessionCache } from "../src/upstream/coding-agents/src/core/session-cache";
 import { buildSessionStartContext } from "../src/upstream/coding-agents/src/core/session-start";
 import { run as install, parseJsonc } from "../src/upstream/coding-agents/src/installer";
@@ -995,6 +996,56 @@ it.each(["principal_concurrency_unavailable", "private_customer_identifier"])(
     if (pageCode === "principal_concurrency_unavailable") expect(log).toContain(`"errorCode":"${pageCode}"`);
     expect(JSON.stringify([events, log])).not.toMatch(/blocked secret content|private_customer_identifier/);
   },
+);
+
+it.each(["retain", "pages"] as const)(
+  "keeps an observed 502 when the %s request times out reading its error body",
+  async (operation) => {
+    const dir = setup();
+    const logPath = join(dir, "plugin.log");
+    vi.stubEnv("TMPDIR", dir);
+    vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+    vi.stubEnv("HINDSIGHT_LOG_FILE", logPath);
+    vi.stubEnv("HINDSIGHT_USAGE_FILE", join(dir, "usage.jsonl"));
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms === 15_000 ? 80 : ms));
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    let attemptSignal: AbortSignal | null | undefined;
+    const endpoint = operation === "retain" ? "/memories" : "/pages/tree";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (!String(url).endsWith(endpoint)) return Response.json({});
+      attemptSignal = init?.signal;
+      return new Response(body, { status: 502, headers: { "content-type": "application/json" } });
+    });
+    const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+    if (operation === "retain") {
+      await buildRetain({
+        harness: "codex",
+        sessionId: "deadline-session",
+        transcriptPath: join(dir, "transcript.jsonl"),
+        readTranscript: () => [{ role: "user", content: "query" }],
+        client,
+      });
+    } else {
+      await buildHookOutput({
+        harness: "codex",
+        prompt: "query",
+        cfg: resolveConfig({ autoInject: "none" }),
+        client,
+        cacheFile: join(dir, "cache.json"),
+      });
+    }
+
+    expect(attemptSignal?.reason).toMatchObject({ name: "TimeoutError" });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    const failure = diagEvents(dir).find(({ event }) => event === `${operation}_failed`);
+    expect(failure).toMatchObject({ status: 502 });
+    expect(failure).not.toHaveProperty("errorCode");
+    expect(readFileSync(logPath, "utf8")).toContain('"status":502');
+  },
+  1000,
 );
 
 it.each([false, true])(

@@ -297,8 +297,12 @@ export class RouterTransport {
       options.onHttpFailure?.(new RouterRequestError(status, retryAfterMs, undefined, { status }));
       const errorCode = await readRouterErrorCode(response, init.signal);
       const routerFailure: RouterHttpFailure = { status, ...(errorCode ? { errorCode } : {}) };
-      // Preserve the existing deadline behavior on the unsafe-response classification path.
-      if (status === 502) init.signal?.throwIfAborted();
+      // Once 502 headers arrive, a deadline on the optional body only drops the code.
+      // An explicit caller cancellation still takes precedence on the unsafe-response path.
+      if (status === 502 && init.signal?.aborted) {
+        const reason: unknown = init.signal.reason;
+        if (!(reason instanceof DOMException) || reason.name !== "TimeoutError") init.signal.throwIfAborted();
+      }
       throw new RouterRequestError(status, retryAfterMs, errorCode, routerFailure);
     }
     if (listing && response.ok) {
