@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: mickey-kras/hindsight-memory-router-integrations
-          ref: b74423307a1b6847c2ba59c953a6d1f5dec7c777
+          ref: 591be25ed5b24217f11fda354b145d9d51f88a07
           path: trusted
           persist-credentials: false
       - name: Validate candidate identity

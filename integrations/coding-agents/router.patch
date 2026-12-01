@@ -1786,7 +1786,7 @@ diff --git a/package-lock.json b/npm-shrinkwrap.json
 similarity index 75%
 rename from package-lock.json
 rename to npm-shrinkwrap.json
-index db7c1f9..aec6b71 100644
+index db7c1f9..163e50f 100644
 --- a/package-lock.json
 +++ b/npm-shrinkwrap.json
 @@ -1,4 +1,4 @@
@@ -1794,14 +1794,14 @@ index db7c1f9..aec6b71 100644
 -  "name": "@vectorize-io/hindsight-coding-agents",
 -  "version": "0.8.2",
 +  "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+  "version": "0.8.21",
++  "version": "0.8.22",
    "lockfileVersion": 3,
 @@ -7,4 +7,12 @@
      "": {
 -      "name": "@vectorize-io/hindsight-coding-agents",
 -      "version": "0.8.2",
 +      "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+      "version": "0.8.21",
++      "version": "0.8.22",
 +      "dependencies": {
 +        "@modelcontextprotocol/sdk": "^1.32.1",
 +        "@napi-rs/keyring": "2.1.2",
@@ -4243,9 +4243,15 @@ index db7c1f9..aec6b71 100644
        "integrity": "sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==",
 -      "dev": true,
        "license": "MIT",
-@@ -4025,3 +3620,2 @@
-       "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+@@ -4022,6 +3617,5 @@
+     "node_modules/cross-spawn": {
+-      "version": "7.0.6",
+-      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+-      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
 -      "dev": true,
++      "version": "7.1.2",
++      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
++      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
        "license": "MIT",
 @@ -4036,15 +3630,2 @@
      },
@@ -4487,9 +4493,9 @@ index db7c1f9..aec6b71 100644
 -      "resolved": "https://registry.npmjs.org/glob/-/glob-10.5.0.tgz",
 -      "integrity": "sha512-DfXN8DfhJ7NH3Oe7cFmu3NCu1wKbkReJ8TorzSAFbSKrlNaQSKfIzqYqVY8zlbs2NLBbWpRiU52GX2PbaBVNkg==",
 -      "deprecated": "Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me",
-+      "version": "14.0.4",
-+      "resolved": "https://registry.npmjs.org/glob/-/glob-14.0.4.tgz",
-+      "integrity": "sha512-mMiwNKoJZ4HAIRVJxotO6LsNRReA30gQwP9E2/p94tfLv+jygCNpKDjhhSL6OLY6LE371EZm5EAf7RpYuUqlsw==",
++      "version": "14.0.6",
++      "resolved": "https://registry.npmjs.org/glob/-/glob-14.0.6.tgz",
++      "integrity": "sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==",
        "dev": true,
 -      "license": "ISC",
 +      "license": "BlueOak-1.0.0",
@@ -4687,17 +4693,17 @@ index db7c1f9..aec6b71 100644
 +      "funding": {
 +        "url": "https://github.com/sponsors/sindresorhus"
 +      }
-+    },
-+    "node_modules/is-promise": {
-+      "version": "4.0.0",
-+      "resolved": "https://registry.npmjs.org/is-promise/-/is-promise-4.0.0.tgz",
-+      "integrity": "sha512-hvpoI6korhJMnej285dSg6nu1+e6uxs7zG3BYAm5byqDsgJNWwxzM6z6iZiAgQR4TJ30JmBTOwqZUw3WlyH3AQ==",
-+      "license": "MIT"
      },
 -    "node_modules/jackspeak": {
 -      "version": "3.4.3",
 -      "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-3.4.3.tgz",
 -      "integrity": "sha512-OGlZQpz2yfahA/Rd1Y8Cd9SIEsqvXkLVoSw/cgwhnhFMDbsQFeZYoJJ7bIZBS9BcamUW96asq/npPWugM+RQBw==",
++    "node_modules/is-promise": {
++      "version": "4.0.0",
++      "resolved": "https://registry.npmjs.org/is-promise/-/is-promise-4.0.0.tgz",
++      "integrity": "sha512-hvpoI6korhJMnej285dSg6nu1+e6uxs7zG3BYAm5byqDsgJNWwxzM6z6iZiAgQR4TJ30JmBTOwqZUw3WlyH3AQ==",
++      "license": "MIT"
++    },
 +    "node_modules/is-wsl": {
 +      "version": "3.1.1",
 +      "resolved": "https://registry.npmjs.org/is-wsl/-/is-wsl-3.1.1.tgz",
@@ -6167,7 +6173,7 @@ index db7c1f9..aec6b71 100644
 -      "dev": true,
        "license": "ISC",
 diff --git a/package.json b/package.json
-index 93436a9..8473e4a 100644
+index 93436a9..5429eb5 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,8 +1,8 @@
@@ -6175,7 +6181,7 @@ index 93436a9..8473e4a 100644
 -  "name": "@vectorize-io/hindsight-coding-agents",
 -  "version": "0.8.2",
 +  "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+  "version": "0.8.21",
++  "version": "0.8.22",
    "repository": {
      "type": "git",
 -    "url": "https://github.com/vectorize-io/hindsight.git",
@@ -6191,7 +6197,7 @@ index 93436a9..8473e4a 100644
 +    "DEVIATIONS.md",
 +    "npm-shrinkwrap.json"
    ],
-@@ -90,30 +93,40 @@
+@@ -90,30 +93,41 @@
      "build": "tsup",
 -    "skill:build": "node scripts/build-skill.mjs",
 -    "clean": "rm -rf dist",
@@ -6248,8 +6254,9 @@ index 93436a9..8473e4a 100644
 -    "vite": ">=6.4.3 <7.0.0"
 +    "vite": ">=6.4.3 <7.0.0",
 +    "toml": ">=5.0.1 <6.0.0",
-+    "glob": "14.0.4",
-+    "minimatch": "11.0.5"
++    "glob": "14.0.6",
++    "minimatch": "11.0.5",
++    "cross-spawn": "7.1.2"
    }
 diff --git a/scripts/build-skill.mjs b/scripts/build-skill.mjs
 index 4579d4b..9b23714 100644
