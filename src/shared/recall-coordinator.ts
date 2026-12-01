@@ -24,10 +24,20 @@ export interface CoordinatedRecallRequest {
 
 export type ReadOperation = "recall" | "reflect";
 
+/** Why a bank gave no read result. A fixed class only: never a response body or server error text. */
+export type ReadFailureReason = "timeout" | "rate-limited" | "unavailable" | "denied" | "not asked";
+
+export interface ReadFailure {
+  bank: string;
+  reason: ReadFailureReason;
+}
+
 export interface CoordinatedRecallResult {
   results: RecallItem[];
   partial: boolean;
   failedBanks: string[];
+  /** One entry for each bank in `failedBanks`, in the same order. */
+  failures: ReadFailure[];
   /** Banks whose response the router withheld under its content policy. Their content is never returned. */
   blockedBanks: string[];
 }
@@ -112,14 +122,26 @@ function validateResultItems(response: object): RecallItem[] {
   return results;
 }
 
+// Called only for failures that skip a bank: a bank-scoped denial or a transient request error.
+function failureReason(error: unknown): ReadFailureReason {
+  if (error instanceof BankScopeDeniedError) return "denied";
+  if (error instanceof DOMException) return error.name === "NetworkError" ? "unavailable" : "timeout";
+  const status = (error as { statusCode?: unknown })?.statusCode;
+  if (status === 408 || status === 504) return "timeout";
+  if (status === 429) return "rate-limited";
+  return "unavailable";
+}
+
 // A bank-scoped denial skips only that bank. Any other authorization failure discards every result.
 // A response that the router blocked skips only that bank and is reported apart from failures.
 function mergeSettledResults(
   settled: PromiseSettledResult<BankRecallResult>[],
   banks: readonly string[],
   operation: ReadOperation,
-): { merged: BankItem[]; failedBanks: string[]; blockedBanks: string[] } {
+  notAsked: ReadonlySet<string>,
+): { merged: BankItem[]; failedBanks: string[]; failures: ReadFailure[]; blockedBanks: string[] } {
   const failedBanks: string[] = [];
+  const failures: ReadFailure[] = [];
   const blockedBanks: string[] = [];
   const deniedBanks: string[] = [];
   const representatives = new Map<string, BankItem>();
@@ -129,6 +151,7 @@ function mergeSettledResults(
       if (outcome.reason instanceof BankScopeDeniedError) {
         deniedBanks.push(bank);
         failedBanks.push(bank);
+        failures.push({ bank, reason: "denied" });
         return;
       }
       if (isAuthorizationError(outcome.reason)) throw new RecallAuthorizationError(bank, operation);
@@ -138,6 +161,7 @@ function mergeSettledResults(
       }
       if (!isTransientRequestError(outcome.reason)) throw outcome.reason;
       failedBanks.push(bank);
+      failures.push({ bank, reason: notAsked.has(bank) ? "not asked" : failureReason(outcome.reason) });
       return;
     }
     if (outcome.value.blocked) {
@@ -154,7 +178,7 @@ function mergeSettledResults(
     }
   });
   if (deniedBanks.length === banks.length) throw new RecallAuthorizationError(deniedBanks[0], operation);
-  return { merged: [...representatives.values()], failedBanks, blockedBanks };
+  return { merged: [...representatives.values()], failedBanks, failures, blockedBanks };
 }
 
 // A failure that mergeSettledResults skips lets the next bank answer. Any other failure ends the read.
@@ -215,7 +239,7 @@ export class RecallCoordinator {
   async recall(client: RouterClient, request: CoordinatedRecallRequest): Promise<CoordinatedRecallResult> {
     const banks = request.banks;
     if (banks.length === 0) {
-      return { results: [], partial: false, failedBanks: [], blockedBanks: [] };
+      return { results: [], partial: false, failedBanks: [], failures: [], blockedBanks: [] };
     }
     if (!Number.isSafeInteger(request.timeoutMs) || request.timeoutMs <= 0) {
       throw new RangeError("recall timeout must be a positive integer");
@@ -226,9 +250,12 @@ export class RecallCoordinator {
     const deadline = Date.now() + request.timeoutMs;
     const perBankTokens = request.maxTokens ? Math.max(1, Math.floor(request.maxTokens / banks.length)) : undefined;
 
+    // Banks that the deadline reached before their request was sent.
+    const notAsked = new Set<string>();
     const readBank = async (bank: string): Promise<BankRecallResult> => {
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
+        notAsked.add(bank);
         throw new DOMException(`recall timed out after ${request.timeoutMs}ms`, "TimeoutError");
       }
       const controller = new AbortController();
@@ -252,7 +279,12 @@ export class RecallCoordinator {
       ? await readUntilFirstAnswer(banks, readBank)
       : await Promise.allSettled(banks.map(readBank));
 
-    const { merged, failedBanks, blockedBanks } = mergeSettledResults(settled, banks, request.operation ?? "recall");
+    const { merged, failedBanks, failures, blockedBanks } = mergeSettledResults(
+      settled,
+      banks,
+      request.operation ?? "recall",
+      notAsked,
+    );
 
     merged.sort(compareBankItems);
 
@@ -261,6 +293,6 @@ export class RecallCoordinator {
       request.maxTokens,
     );
 
-    return { results, partial: failedBanks.length > 0, failedBanks, blockedBanks };
+    return { results, partial: failedBanks.length > 0, failedBanks, failures, blockedBanks };
   }
 }

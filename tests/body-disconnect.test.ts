@@ -120,6 +120,7 @@ describe("response body network failures", () => {
         results: [{ text: "healthy memory" }],
         partial: true,
         failedBanks: ["main"],
+        failures: [{ bank: "main", reason: "unavailable" }],
         blockedBanks: [],
       });
     } finally {

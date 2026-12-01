@@ -9,6 +9,8 @@
 - Memory Router can block a recall (`"blocked": true`) or a reflect (502 `hindsight_unsafe_response`) because of its content policy.
   `src/core/hindsight.ts` adds a fixed notice with the bank names to the recall and reflect results. `ReflectWithheldError` reports a reflect with no other answer.
   `src/core/hook.ts` injects that notice. The `recall_withheld` and `reflect_withheld` diagnostics record only a bank count.
+- If all banks fail reflect, `src/core/hindsight.ts` names each bank and its failure class in the `ReflectError` message.
+  The agent sees this message. Diagnostics record only the error class.
 - Optional human mode resolves a short-lived session from native OS secure storage on every request.
   Browser login uses the router's loopback OIDC exchange with PKCE. Sign-out revokes and deletes the session.
   Persistent application credentials remain separate.
