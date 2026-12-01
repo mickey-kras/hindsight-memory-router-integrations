@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: mickey-kras/hindsight-memory-router-integrations
-          ref: b74423307a1b6847c2ba59c953a6d1f5dec7c777
+          ref: 591be25ed5b24217f11fda354b145d9d51f88a07
           path: trusted
           persist-credentials: false
       - name: Validate candidate identity
@@ -46,13 +46,13 @@ jobs:
           path: candidate
           fetch-depth: 0
           persist-credentials: false
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
         with:
           languages: javascript-typescript
           build-mode: none
           source-root: candidate
           config-file: ./trusted/.github/trusted-ci/codeql.yml
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
         with:
           category: .github/workflows/main.yml:analyze
           upload: never
@@ -71,7 +71,7 @@ jobs:
         if: ${{ !cancelled() }}
       - name: Upload CodeQL SARIF
         if: ${{ !cancelled() && steps.revalidated.outputs.upload == 'true' }}
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934
         with:
           sarif_file: ${{ runner.temp }}/codeql-results
           checkout_path: candidate

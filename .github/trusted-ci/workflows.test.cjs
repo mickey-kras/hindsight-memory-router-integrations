@@ -62,7 +62,7 @@ test("scanner helpers use a fixed source independent of caller and candidate rev
     const steps = job.steps;
     const checkouts = steps.filter((s) => s.uses?.startsWith("actions/checkout@"));
     assert.equal(checkouts.length, 2);
-    assert.equal(checkouts[0].with.ref, "b74423307a1b6847c2ba59c953a6d1f5dec7c777");
+    assert.equal(checkouts[0].with.ref, "591be25ed5b24217f11fda354b145d9d51f88a07");
     assert.equal(checkouts[0].with.repository, "mickey-kras/hindsight-memory-router-integrations");
     assert.equal(checkouts[0].with.path, "trusted");
     assert.equal(checkouts[1].with.path, "candidate");

@@ -126,7 +126,7 @@ jobs:
         with:
           node-version: 22.23.3
       - name: Install Nix
-        uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
       - name: Cache Nix dependency hash
         id: nix-deps
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -231,7 +231,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: mickey-kras/hindsight-memory-router-integrations
-          ref: b74423307a1b6847c2ba59c953a6d1f5dec7c777
+          ref: 591be25ed5b24217f11fda354b145d9d51f88a07
           path: trusted
           persist-credentials: false
       - name: Validate candidate identity
@@ -330,7 +330,7 @@ jobs:
         if: ${{ !cancelled() }}
       - name: Upload Trivy SARIF
         if: ${{ !cancelled() && steps.revalidated.outputs.upload == 'true' }}
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934
         with:
           checkout_path: ${{ runner.temp }}/scan
           sarif_file: ${{ runner.temp }}/reports/trivy.sarif

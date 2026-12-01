@@ -88,7 +88,7 @@ jobs:
           cache-dependency-path: |
             source/npm-shrinkwrap.json
             source/src/upstream/coding-agents/npm-shrinkwrap.json
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - name: Install npm packaging client
         run: |
           npm install --global npm@11.19.1 --ignore-scripts --no-audit --no-fund
