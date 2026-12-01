@@ -55,8 +55,8 @@ export function safeRouterErrorCode(value: unknown): RouterErrorCode | undefined
 }
 
 export interface RouterHttpFailure {
-  status: number;
-  errorCode?: RouterErrorCode;
+  readonly status: number;
+  readonly errorCode?: RouterErrorCode;
 }
 
 export function routerHttpFailure(error: unknown): RouterHttpFailure | undefined {

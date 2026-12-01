@@ -997,6 +997,52 @@ it.each(["principal_concurrency_unavailable", "private_customer_identifier"])(
   },
 );
 
+it.each([false, true])(
+  "keeps a reflect 422 when its diagnostic JSON body stalls (%s)",
+  async (stalled) => {
+    const dir = setup();
+    const logPath = join(dir, "plugin.log");
+    vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+    vi.stubEnv("HINDSIGHT_LOG_FILE", logPath);
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const send = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      if (!String(url).endsWith("/reflect")) return Response.json({ roots: [] });
+      return stalled
+        ? new Response(body, { status: 422, headers: { "content-type": "application/json" } })
+        : Response.json({ error: "suspicious_content", message: BLOCKED_SECRET }, { status: 422 });
+    });
+    const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+    await buildHookOutput({
+      harness: "codex",
+      prompt: "query",
+      cfg: resolveConfig({ autoReflect: true, reflectTimeoutMs: 80 }),
+      client,
+      cacheFile: join(dir, "cache.json"),
+    });
+
+    const failures = diagEvents(dir);
+    const failure = failures.find(({ event }) => event === "reflect_failed");
+    expect(failure).toMatchObject({ status: 422 });
+    expect(failures.some(({ event }) => String(event).startsWith("reflect_fallback_"))).toBe(false);
+    expect(send.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://router.test/v1/default/banks/A/reflect",
+      "https://router.test/v1/default/banks/A/pages/tree",
+    ]);
+    const log = readFileSync(logPath, "utf8");
+    expect(log).toContain('"status":422');
+    expect(JSON.stringify([failures, log])).not.toContain(BLOCKED_SECRET);
+    if (stalled) {
+      expect(failure).not.toHaveProperty("errorCode");
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(body.locked).toBe(false);
+    } else {
+      expect(failure).toHaveProperty("errorCode", "suspicious_content");
+    }
+  },
+  1000,
+);
+
 it("omits HTTP status when reflection fails without a response", async () => {
   const dir = setup();
   const logPath = join(dir, "plugin.log");

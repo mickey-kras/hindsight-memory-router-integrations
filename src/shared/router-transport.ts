@@ -268,7 +268,7 @@ export class RouterTransport {
   async request(
     url: string,
     init: RequestInit = {},
-    options: { bankScopedForbidden?: boolean } = {},
+    options: { bankScopedForbidden?: boolean; onHttpFailure?: (error: RouterRequestError) => void } = {},
   ): Promise<Response> {
     // Only human sessions renew; application requests keep their synchronous start.
     const token = this.credential(this.#prepare ? await untilAborted(this.#prepare(), init.signal) : undefined);
@@ -292,16 +292,14 @@ export class RouterTransport {
     }
     // Never expose server error bodies, which may echo credentials or bank existence.
     if (!response.ok && (response.status !== 404 || method !== "GET")) {
+      const { status } = response;
+      const retryAfterMs = status === 429 ? boundedRetryAfterMs(response.headers.get("retry-after")) : 0;
+      options.onHttpFailure?.(new RouterRequestError(status, retryAfterMs, undefined, { status }));
       const errorCode = await readRouterErrorCode(response, init.signal);
-      const routerFailure: RouterHttpFailure = { status: response.status, ...(errorCode ? { errorCode } : {}) };
+      const routerFailure: RouterHttpFailure = { status, ...(errorCode ? { errorCode } : {}) };
       // Preserve the existing deadline behavior on the unsafe-response classification path.
-      if (response.status === 502) init.signal?.throwIfAborted();
-      throw new RouterRequestError(
-        response.status,
-        response.status === 429 ? boundedRetryAfterMs(response.headers.get("retry-after")) : 0,
-        errorCode,
-        routerFailure,
-      );
+      if (status === 502) init.signal?.throwIfAborted();
+      throw new RouterRequestError(status, retryAfterMs, errorCode, routerFailure);
     }
     if (listing && response.ok) {
       return filterVisibleBanks(response, this.access);

@@ -74,17 +74,19 @@ export class RecallAuthorizationError extends Error {
 function timeoutAfter(
   ms: number,
   controller: AbortController,
+  observedFailure: () => RouterRequestError | undefined,
 ): {
   promise: Promise<never>;
   timer: ReturnType<typeof setTimeout>;
 } {
-  let rejectTimeout!: (reason: DOMException) => void;
+  let rejectTimeout!: (reason: Error) => void;
   const promise = new Promise<never>((_, reject) => {
     rejectTimeout = reject;
   });
   const timer = setTimeout(() => {
+    const failure = observedFailure() ?? new DOMException(`recall timed out after ${ms}ms`, "TimeoutError");
     controller.abort();
-    rejectTimeout(new DOMException(`recall timed out after ${ms}ms`, "TimeoutError"));
+    rejectTimeout(failure);
   }, ms);
   return { promise, timer };
 }
@@ -268,15 +270,20 @@ export class RecallCoordinator {
         throw new DOMException(`recall timed out after ${request.timeoutMs}ms`, "TimeoutError");
       }
       const controller = new AbortController();
-      const call = client.recall(bank, request.query, {
-        maxTokens: perBankTokens,
-        budget: request.budget,
-        types: request.types,
-        preferObservations: request.preferObservations,
-        signal: controller.signal,
-      });
-      const timeout = timeoutAfter(remaining, controller);
+      let responseFailure: RouterRequestError | undefined;
+      const onHttpFailure = (error: RouterRequestError): void => {
+        responseFailure = error;
+      };
+      const timeout = timeoutAfter(remaining, controller, () => responseFailure);
       try {
+        const call = client.recall(bank, request.query, {
+          maxTokens: perBankTokens,
+          budget: request.budget,
+          types: request.types,
+          preferObservations: request.preferObservations,
+          signal: controller.signal,
+          ...(request.operation === "reflect" ? { onHttpFailure } : {}),
+        });
         const response = await Promise.race([call, timeout.promise]);
         return { bank, ...validateRecallResults(response) };
       } finally {
