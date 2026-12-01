@@ -423,12 +423,13 @@ it.each([310_000, 350_000])("lets the 330s managed reflect deadline govern a res
       : expect(pending).rejects.toThrow("reflection unavailable for all assigned banks");
     await vi.advanceTimersByTimeAsync(300_000);
     expect(settled).toBe(false);
-    expect(options).toHaveLength(2);
+    // Reflect asks one bank at a time: the write bank holds the deadline, and no other bank gets a request.
+    expect(options).toHaveLength(1);
     expect(options.every(opts => opts.headersTimeout === 0 && opts.bodyTimeout === 0)).toBe(true);
     await vi.advanceTimersByTimeAsync(delay < 330_000 ? 10_000 : 30_000);
     await outcome;
     await observed;
-    if (delay > 330_000) expect(aborted).toEqual([true, true]);
+    if (delay > 330_000) expect(aborted).toEqual([true]);
     expect((globalThis as Record<symbol, unknown>)[symbol]).toBe(hostDispatcher);
     expect(vi.getTimerCount()).toBe(0);
   } finally {

@@ -15,6 +15,11 @@ export interface CoordinatedRecallRequest {
   preferObservations?: boolean;
   /** Names the operation in authorization errors. Defaults to recall. */
   operation?: ReadOperation;
+  /**
+   * Read one bank at a time, in the order of `banks`, and stop at the first bank that gives results.
+   * All banks share the deadline. Banks after the first answer get no request.
+   */
+  firstAnswer?: boolean;
 }
 
 export type ReadOperation = "recall" | "reflect";
@@ -152,6 +157,35 @@ function mergeSettledResults(
   return { merged: [...representatives.values()], failedBanks, blockedBanks };
 }
 
+// A failure that mergeSettledResults skips lets the next bank answer. Any other failure ends the read.
+function skipsBank(reason: unknown): boolean {
+  if (reason instanceof BankScopeDeniedError || isUnsafeResponseError(reason)) return true;
+  return !isAuthorizationError(reason) && isTransientRequestError(reason);
+}
+
+// Concurrent reflects on a router with one model slot share that slot, so none of them finishes (#510).
+// A bank that gets no request counts as an empty answer: it is neither failed nor blocked.
+async function readUntilFirstAnswer(
+  banks: readonly string[],
+  readBank: (bank: string) => Promise<BankRecallResult>,
+): Promise<PromiseSettledResult<BankRecallResult>[]> {
+  const settled: PromiseSettledResult<BankRecallResult>[] = [];
+  let done = false;
+  for (const bank of banks) {
+    if (done) {
+      settled.push({ status: "fulfilled", value: { bank, results: [], blocked: false } });
+      continue;
+    }
+    const [outcome] = await Promise.allSettled([readBank(bank)]);
+    settled.push(outcome);
+    done =
+      outcome.status === "fulfilled"
+        ? !outcome.value.blocked && outcome.value.results.length > 0
+        : !skipsBank(outcome.reason);
+  }
+  return settled;
+}
+
 function compareBankItems(a: BankItem, b: BankItem): number {
   const scoreA = typeof a.item.score === "number" ? a.item.score : Number.NEGATIVE_INFINITY;
   const scoreB = typeof b.item.score === "number" ? b.item.score : Number.NEGATIVE_INFINITY;
@@ -192,29 +226,31 @@ export class RecallCoordinator {
     const deadline = Date.now() + request.timeoutMs;
     const perBankTokens = request.maxTokens ? Math.max(1, Math.floor(request.maxTokens / banks.length)) : undefined;
 
-    const settled = await Promise.allSettled(
-      banks.map(async (bank) => {
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) {
-          throw new DOMException(`recall timed out after ${request.timeoutMs}ms`, "TimeoutError");
-        }
-        const controller = new AbortController();
-        const call = client.recall(bank, request.query, {
-          maxTokens: perBankTokens,
-          budget: request.budget,
-          types: request.types,
-          preferObservations: request.preferObservations,
-          signal: controller.signal,
-        });
-        const timeout = timeoutAfter(remaining, controller);
-        try {
-          const response = await Promise.race([call, timeout.promise]);
-          return { bank, ...validateRecallResults(response) };
-        } finally {
-          clearTimeout(timeout.timer);
-        }
-      }),
-    );
+    const readBank = async (bank: string): Promise<BankRecallResult> => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new DOMException(`recall timed out after ${request.timeoutMs}ms`, "TimeoutError");
+      }
+      const controller = new AbortController();
+      const call = client.recall(bank, request.query, {
+        maxTokens: perBankTokens,
+        budget: request.budget,
+        types: request.types,
+        preferObservations: request.preferObservations,
+        signal: controller.signal,
+      });
+      const timeout = timeoutAfter(remaining, controller);
+      try {
+        const response = await Promise.race([call, timeout.promise]);
+        return { bank, ...validateRecallResults(response) };
+      } finally {
+        clearTimeout(timeout.timer);
+      }
+    };
+
+    const settled = request.firstAnswer
+      ? await readUntilFirstAnswer(banks, readBank)
+      : await Promise.allSettled(banks.map(readBank));
 
     const { merged, failedBanks, blockedBanks } = mergeSettledResults(settled, banks, request.operation ?? "recall");
 

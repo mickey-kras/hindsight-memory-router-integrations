@@ -1789,7 +1789,7 @@ diff --git a/package-lock.json b/npm-shrinkwrap.json
 similarity index 75%
 rename from package-lock.json
 rename to npm-shrinkwrap.json
-index db7c1f9..3ffe63c 100644
+index db7c1f9..260c767 100644
 --- a/package-lock.json
 +++ b/npm-shrinkwrap.json
 @@ -1,4 +1,4 @@
@@ -1797,14 +1797,14 @@ index db7c1f9..3ffe63c 100644
 -  "name": "@vectorize-io/hindsight-coding-agents",
 -  "version": "0.8.2",
 +  "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+  "version": "0.8.24",
++  "version": "0.8.25",
    "lockfileVersion": 3,
 @@ -7,4 +7,12 @@
      "": {
 -      "name": "@vectorize-io/hindsight-coding-agents",
 -      "version": "0.8.2",
 +      "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+      "version": "0.8.24",
++      "version": "0.8.25",
 +      "dependencies": {
 +        "@modelcontextprotocol/sdk": "^1.32.1",
 +        "@napi-rs/keyring": "2.1.2",
@@ -6183,7 +6183,7 @@ index db7c1f9..3ffe63c 100644
 -      "dev": true,
        "license": "ISC",
 diff --git a/package.json b/package.json
-index 93436a9..2e328f5 100644
+index 93436a9..fefdbe7 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,8 +1,8 @@
@@ -6191,7 +6191,7 @@ index 93436a9..2e328f5 100644
 -  "name": "@vectorize-io/hindsight-coding-agents",
 -  "version": "0.8.2",
 +  "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+  "version": "0.8.24",
++  "version": "0.8.25",
    "repository": {
      "type": "git",
 -    "url": "https://github.com/vectorize-io/hindsight.git",
@@ -12809,10 +12809,10 @@ index 0507e5e..b985ad1 100644
      stamp: buildRetainStamp(cfg, {
 diff --git a/src/core/router-client.test.ts b/src/core/router-client.test.ts
 new file mode 100644
-index 0000000..1e222ca
+index 0000000..bf2b8a4
 --- /dev/null
 +++ b/src/core/router-client.test.ts
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,543 @@
 +import { execFileSync } from "node:child_process";
 +import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 +import { buildSessionStartContext } from "./session-start";
@@ -13238,12 +13238,13 @@ index 0000000..1e222ca
 +      : expect(pending).rejects.toThrow("reflection unavailable for all assigned banks");
 +    await vi.advanceTimersByTimeAsync(300_000);
 +    expect(settled).toBe(false);
-+    expect(options).toHaveLength(2);
++    // Reflect asks one bank at a time: the write bank holds the deadline, and no other bank gets a request.
++    expect(options).toHaveLength(1);
 +    expect(options.every(opts => opts.headersTimeout === 0 && opts.bodyTimeout === 0)).toBe(true);
 +    await vi.advanceTimersByTimeAsync(delay < 330_000 ? 10_000 : 30_000);
 +    await outcome;
 +    await observed;
-+    if (delay > 330_000) expect(aborted).toEqual([true, true]);
++    if (delay > 330_000) expect(aborted).toEqual([true]);
 +    expect((globalThis as Record<symbol, unknown>)[symbol]).toBe(hostDispatcher);
 +    expect(vi.getTimerCount()).toBe(0);
 +  } finally {

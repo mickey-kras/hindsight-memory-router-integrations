@@ -20,6 +20,11 @@ It does not support wildcards, dynamic banks, fallback identities or fallback cr
 
 - Transport uses HTTPS only. It rejects redirects, resolves secrets at runtime and sanitizes errors.
 - Recall and reflect share a deadline and token budget. They remove duplicate content and use a deterministic order.
+- Recall sends its requests to all readable banks in parallel.
+  Reflect sends a request to one bank at a time. The first bank is `writeBank`.
+  Reflect stops at the first bank that gives an answer, and the other banks get no request.
+  An empty answer, a blocked answer, a skipped bank or a transient failure moves reflect to the next bank.
+  A local model with one inference slot can thus complete a reflect before the deadline.
 - Any 401/403 discards the entire read result, with one exception for reflect. Network failures and 408/429/5xx failures allow partial reads.
 - Banks in `additionalReadBanks` need `memory.recall`. They do not need `memory.reflect`.
   A reflect 403 on a bank in `additionalReadBanks` skips that bank and reports it in `failedBanks`. The credential stays usable.
