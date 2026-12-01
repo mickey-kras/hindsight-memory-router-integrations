@@ -48,6 +48,8 @@ export async function readAcrossBanks(
       timeoutMs: options.timeoutMs,
       maxTokens: options.maxTokens,
       operation,
+      // Reflect runs a model on each bank. Ask the banks in order and stop at the first answer (#510).
+      firstAnswer: operation === "reflect",
     },
   );
 }

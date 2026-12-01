@@ -116,7 +116,7 @@ it("upstream config cannot override harness, credentials, endpoint or bank assig
   });
   expect(() => deriveBankId(cfg, "/unmapped", "codex")).toThrow("memory access denied");
 });
-it("upstream client uses managed authentication, fans out reflect, and guards arbitrary requests", async () => {
+it("upstream client uses managed authentication, reflects banks in order, and guards arbitrary requests", async () => {
   setup();
   const fetch = vi
     .spyOn(globalThis, "fetch")
@@ -130,9 +130,7 @@ it("upstream client uses managed authentication, fans out reflect, and guards ar
     bank: "A",
   });
   expect(await client.reflect("query", { timeoutMs: 100 })).toBe("memory");
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(
-    ["A", "B"].map((bank) => `https://router.test/v1/default/banks/${bank}/reflect`),
-  );
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["https://router.test/v1/default/banks/A/reflect"]);
   await client.retain("text", "context", "doc", [], "conversation");
   expect(client.opIds).toEqual(["op"]);
   await expect(client.req("PATCH", "https://router.test/v1/default/banks/B/config", {})).rejects.toThrow(
@@ -187,7 +185,6 @@ it("drops cached memory and suppresses successful reflect when page access is de
   expect(readSessionCache(cacheFile)).toEqual({ reflectAnswer: "" });
   rmSync(cacheFile);
   vi.spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json({ text: "must not escape" }))
     .mockResolvedValueOnce(Response.json({ text: "must not escape" }))
     .mockResolvedValueOnce(new Response("forbidden", { status: 403 }));
   const client = new HindsightClient({
@@ -382,7 +379,6 @@ it("runs the packaged Codex hook with harness-bound credentials and fails closed
     .map((line) => JSON.parse(line) as { url: string; authorization: string });
   expect(requests.map((request) => request.url)).toEqual([
     "https://router.test/v1/default/banks/A/reflect",
-    "https://router.test/v1/default/banks/B/reflect",
     "https://router.test/v1/default/banks/A/pages/tree",
   ]);
   expect(requests.every((request) => request.authorization === `Bearer ${token}`)).toBe(true);
@@ -394,7 +390,7 @@ it("runs the packaged Codex hook with harness-bound credentials and fails closed
   expect(denied.status).toBe(1);
   expect(denied.stdout).toBe("");
   expect(denied.stderr).not.toContain(token);
-  expect(readFileSync(trace, "utf8").trim().split("\n")).toHaveLength(3);
+  expect(readFileSync(trace, "utf8").trim().split("\n")).toHaveLength(2);
 });
 
 it.each(["", "\n"])("Codex uninstall preserves adjacent tables with EOF suffix %j", (ending) => {
@@ -830,8 +826,8 @@ it("keeps successful partial reflection and does not trigger fallback for empty 
   setup();
   const send = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json({ text: "usable memory" }))
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ text: "usable memory" }))
     .mockImplementation(async () => Response.json({ text: "" }));
   const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
   expect(await client.reflect("query", { timeoutMs: 100 })).toBe("usable memory");
@@ -897,13 +893,13 @@ it("keeps the reflect answer of another bank and adds the withheld notice", asyn
   vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
     const target = String(url);
-    if (target.endsWith("/banks/B/reflect")) return unsafeResponse();
-    if (target.endsWith("/reflect")) return Response.json({ text: "write bank memory" });
+    if (target.endsWith("/banks/A/reflect")) return unsafeResponse();
+    if (target.endsWith("/reflect")) return Response.json({ text: "read bank memory" });
     return Response.json({ roots: [] });
   });
   const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
   expect(await client.reflect("query", { timeoutMs: 100 })).toBe(
-    "write bank memory\n\nReflect answer from bank B was withheld by the router's content policy. This is not an empty answer.",
+    "read bank memory\n\nReflect answer from bank A was withheld by the router's content policy. This is not an empty answer.",
   );
   const result = await buildHookOutput({
     harness: "codex",
@@ -912,8 +908,8 @@ it("keeps the reflect answer of another bank and adds the withheld notice", asyn
     client,
     cacheFile: join(dir, "cache.json"),
   });
-  expect(result.context).toContain("write bank memory");
-  expect(result.context).toContain("Reflect answer from bank B was withheld by the router's content policy.");
+  expect(result.context).toContain("read bank memory");
+  expect(result.context).toContain("Reflect answer from bank A was withheld by the router's content policy.");
   expect(JSON.stringify(result)).not.toContain(BLOCKED_SECRET);
   expect(diagEvents(dir)).toContainEqual(expect.objectContaining({ event: "reflect_withheld", count: 1 }));
 });
@@ -1465,7 +1461,7 @@ function packagedGrok() {
       if (String(url).includes('/banks/B/documents') && process.env.GROK_TEST_DENY_STATUS)
         return new Response('SECRET_ERROR_BODY', { status: Number(process.env.GROK_TEST_DENY_STATUS) });
       if (String(url).endsWith('/reflect'))
-        return Response.json({ text: String(url).includes('/banks/B/') ? 'SECRET_READ_BANK_MARKER' : 'PUBLIC_MARKER' });
+        return Response.json({ text: String(url).includes('/banks/B/') ? 'SECRET_READ_BANK_MARKER' : '' });
       return Response.json({ items: [], roots: [] });
     };
     process.on('exit', () => fs.writeFileSync(${JSON.stringify(requestsPath)}, JSON.stringify(requests)));

@@ -357,18 +357,19 @@ describe("router unsafe-response code", () => {
     await expect(client.request(client.bankUrl("A"), { signal: caller.signal })).rejects.toBe(reason);
   });
 
-  it("reports a blocked reflect bank and returns the answers of other banks", async () => {
+  it("reports a blocked reflect bank and returns the answer of the next bank", async () => {
     const send = vi.fn<typeof fetch>(async (input) =>
-      String(input).includes("/banks/B/") ? unsafe() : Response.json({ text: `answer ${String(input).at(-9)}` }),
+      String(input).includes("/banks/A/") ? unsafe() : Response.json({ text: `answer ${String(input).at(-9)}` }),
     );
     const { client } = transport(send);
     const result = await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 100, maxTokens: 100 });
     expect(result).toEqual({
-      results: [{ text: "answer A" }, { text: "answer C" }],
+      results: [{ text: "answer B" }],
       partial: false,
       failedBanks: [],
-      blockedBanks: ["B"],
+      blockedBanks: ["A"],
     });
+    expect(send).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(result)).not.toContain(SECRET);
     expect(client.hasCredentials()).toBe(true);
   });
@@ -406,18 +407,82 @@ describe("multi-bank read execution", () => {
   it("returns documented partial reads on transient failure", async () => {
     const send = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ text: "retained" }))
       .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ text: "retained" }))
       .mockResolvedValueOnce(Response.json({ text: "retained" }));
     const { client } = transport(send);
     expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 100, maxTokens: 100 })).toMatchObject({
       results: [{ text: "retained" }],
       partial: true,
-      failedBanks: ["B"],
+      failedBanks: ["A"],
     });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+  // A router with one model slot cannot finish concurrent reflects (#510).
+  it("reflects one bank at a time and stops at the first answer", async () => {
+    let active = 0;
+    let peak = 0;
+    const send = vi.fn<typeof fetch>(async (input) => {
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active--;
+      return Response.json({ text: String(input).includes("/banks/A/") ? "" : "read bank answer" });
+    });
+    const { client } = transport(send);
+    expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 1000, maxTokens: 100 })).toEqual({
+      results: [{ text: "read bank answer" }],
+      partial: false,
+      failedBanks: [],
+      blockedBanks: [],
+    });
+    expect(peak).toBe(1);
+    expect(send.mock.calls.map(([target]) => target)).toEqual(
+      ["A", "B"].map((bank) => client.bankUrl(bank, "/reflect")),
+    );
+  });
+  it("asks the next bank when the router throttles a reflect", async () => {
+    const send = vi.fn<typeof fetch>(async (input) =>
+      String(input).includes("/banks/A/")
+        ? Response.json({ error: "principal_throttled" }, { status: 429 })
+        : Response.json({ text: "read bank answer" }),
+    );
+    const { client } = transport(send);
+    expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 100, maxTokens: 100 })).toMatchObject({
+      results: [{ text: "read bank answer" }],
+      failedBanks: ["A"],
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+  it("shares one reflect deadline across banks", async () => {
+    const send = vi.fn<typeof fetch>(
+      async (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+        }),
+    );
+    const { client } = transport(send);
+    expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 20, maxTokens: 100 })).toEqual({
+      results: [],
+      partial: true,
+      failedBanks: ["A", "B", "C"],
+      blockedBanks: [],
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("stops reflect at a 401 before an answer and asks no further bank", async () => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ text: "" }))
+      .mockResolvedValueOnce(new Response("denied", { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ text: "must not escape" }));
+    const { client } = transport(send);
+    await expect(readAcrossBanks(client, "reflect", {}, { timeoutMs: 100, maxTokens: 100 })).rejects.toThrow(
+      "reflect authorization denied for bank B",
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(client.hasCredentials()).toBe(false);
   });
   it.each([
-    ["reflect", 401],
     ["recall", 401],
     ["recall", 403],
   ] as const)("discards all %s successes when a read bank returns %s", async (operation, status) => {
@@ -437,15 +502,16 @@ describe("multi-bank read execution", () => {
     const send = vi.fn<typeof fetch>(async (input) => {
       const target = String(input);
       if (target.endsWith("/memories/recall")) return Response.json({ results: [] });
-      return target.includes("/banks/A/")
-        ? Response.json({ text: "write bank memory" })
+      if (target.includes("/banks/A/")) return Response.json({ text: "" });
+      return target.includes("/banks/C/")
+        ? Response.json({ text: "read bank memory" })
         : new Response("denied", { status: 403 });
     });
     const { client } = transport(send);
     expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 100, maxTokens: 100 })).toEqual({
-      results: [{ text: "write bank memory" }],
+      results: [{ text: "read bank memory" }],
       partial: true,
-      failedBanks: ["B", "C"],
+      failedBanks: ["B"],
       blockedBanks: [],
     });
     expect(client.hasCredentials()).toBe(true);
