@@ -10,6 +10,7 @@
  * every diag event is mirrored here too. Both files retain metadata only. Never throws: logging
  * must not break the agent.
  */
+import { routerHttpFailure, safeRouterErrorCode } from "@memory-router/shared/router-http-failure";
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -90,17 +91,29 @@ function errorClass(value: unknown): ErrorClass {
   return "operation_failed";
 }
 
+function isHttpStatus(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599;
+}
+
 /** Shared allowlist for both sinks. Unknown fields and all free-form text are discarded. */
 export function logMetadata(extra: Record<string, unknown> = {}): Record<string, number | boolean | string> {
   const safe: Record<string, number | boolean | string> = {};
   for (const [key, value] of Object.entries(extra)) {
     if (NUMERIC_FIELDS.has(key) && typeof value === "number" && Number.isFinite(value)) safe[key] = value;
-    else if (key === "status" && typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599) safe[key] = value;
+    else if (key === "status" && isHttpStatus(value)) safe[key] = value;
     else if (BOOLEAN_FIELDS.has(key) && typeof value === "boolean") safe[key] = value;
     else if (key === "mode" && (value === "append" || value === "replace" || value === "skip")) safe[key] = value;
     else if (key === "error") safe.errorClass = errorClass(value);
+    else if (key === "errorCode") {
+      const code = safeRouterErrorCode(value);
+      if (code) safe.errorCode = code;
+    }
     else if (key === "errorClass" && ERROR_CLASSES.some((known) => known === value)) safe.errorClass = String(value);
   }
+  const response = routerHttpFailure(extra.error);
+  if (isHttpStatus(response?.status)) safe.status = response.status;
+  const code = safeRouterErrorCode(response?.errorCode);
+  if (code) safe.errorCode = code;
   return safe;
 }
 

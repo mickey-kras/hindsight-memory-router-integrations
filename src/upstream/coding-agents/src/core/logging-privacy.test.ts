@@ -175,7 +175,7 @@ describe.each(["info", "debug"] as const)("metadata-only logs at %s", (level) =>
   it("records failed reflect, fallback and page reads without their error messages or causes", async () => {
     const instance = client();
     const failure = new Error(FAILURE, { cause: Object.assign(new Error(PROMPT), { code: "ECONNREFUSED" }) });
-    vi.mocked(instance.reflect).mockRejectedValue(new ReflectError(FAILURE, 503, false));
+    vi.mocked(instance.reflect).mockRejectedValue(new ReflectError(FAILURE, 503, false, undefined, { status: 503 }));
     vi.mocked(instance.searchKnowledgePages).mockRejectedValue(failure);
     vi.mocked(instance.recallObservations).mockRejectedValue(failure);
     vi.mocked(instance.listPages).mockRejectedValue(failure);
@@ -368,6 +368,29 @@ describe.each(["info", "debug"] as const)("metadata-only logs at %s", (level) =>
       event: path === "retain" ? "retain_failed" : "idle_fetch_failed", errorClass: "connection_refused",
     }));
     if (level === "debug") expect(contents(ordinary)).toContain('"errorClass":"connection_refused"');
+  });
+
+  it("logs and shows repeated runtime retain failures using the safe router code", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      String(url).endsWith("/memories")
+        ? Response.json({ error: "quarantine_writer_capacity_exceeded", message: FAILURE }, { status: 507 })
+        : Response.json({}));
+    const instance = client();
+    const runtime = new RuntimeCore(instance, "A", resolveConfig({ logLevel: level }), "codex", root);
+    const notify = vi.fn<(title: string, message: string) => void>();
+    runtime.setNotifier(notify);
+    for (let turn = 0; turn < 3; turn++) {
+      await runtime.onTranscript(IDENTITY, [{ role: "user", content: PROMPT }], true);
+      await runtime.flush();
+      expect(notify).toHaveBeenCalledTimes(turn === 0 ? 0 : 1);
+    }
+    expect(notify).toHaveBeenCalledWith("Hindsight", "Memory write-back is failing (quarantine_writer_capacity_exceeded).");
+    expect(records().filter(({ event }) => event === "retain_failed")).toHaveLength(3);
+    expect(records()).toContainEqual(expect.objectContaining({
+      event: "retain_failed", status: 507, errorCode: "quarantine_writer_capacity_exceeded",
+    }));
+    expect(contents(ordinary)).toContain('"status":507');
+    expect(contents(ordinary)).toContain('"errorCode":"quarantine_writer_capacity_exceeded"');
   });
 
   it("filters arbitrary extras in both sinks and unsafe config validation values", () => {

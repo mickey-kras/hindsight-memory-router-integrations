@@ -2,7 +2,8 @@ import { AccessDeniedError, visibleBanks } from "@memory-router/shared/bank-acce
 import { harnessTransport } from "@memory-router/coding-agents/runtime";
 import { readAcrossBanks } from "@memory-router/shared/read-execution";
 import { RecallAuthorizationError, withheldNotice } from "@memory-router/shared/recall-coordinator";
-import { RouterRequestError, boundedRetryAfterMs, type RouterTransport } from "@memory-router/shared/router-transport";
+import type { RouterHttpFailure } from "@memory-router/shared/router-http-failure";
+import { RouterRequestError, UNSAFE_RESPONSE_CODE, boundedRetryAfterMs, type RouterTransport } from "@memory-router/shared/router-transport";
 /**
  * Harness-agnostic Hindsight HTTP client (raw fetch, no SDK dep).
  *
@@ -162,7 +163,7 @@ export const MIN_IDEMPOTENT_RETAIN_VERSION = "0.8.6";
  */
 export class RateLimitedError extends Error {
   readonly code = "rate_limited";
-  constructor(readonly retryAfterMs: number) {
+  constructor(readonly retryAfterMs: number, readonly routerFailure: RouterHttpFailure = { status: 429 }) {
     super(`rate limited; retry after ${Math.round(retryAfterMs / 1000)}s`);
     this.name = "RateLimitedError";
   }
@@ -228,7 +229,8 @@ export class ReflectError extends Error {
     message: string,
     readonly status: number | undefined,
     readonly timedOut: boolean,
-    options?: ErrorOptions
+    options?: ErrorOptions,
+    readonly routerFailure?: RouterHttpFailure
   ) {
     super(message, options);
     this.name = "ReflectError";
@@ -331,7 +333,7 @@ function shapePage(page: unknown): unknown {
  *  answered. The message names the banks and never carries answer content. */
 export class ReflectWithheldError extends ReflectError {
   constructor(message: string) {
-    super(message, 502, false);
+    super(message, 502, false, undefined, { status: 502, errorCode: UNSAFE_RESPONSE_CODE });
     this.name = "ReflectWithheldError";
   }
 }
@@ -409,7 +411,7 @@ export class HindsightClient {
     return `${this.apiUrl}/v1/default/banks/${encodeURIComponent(this.bank)}${suffix}`;
   }
 
-  /** `tolerate` adds statuses that are returned to the caller instead of thrown (404 always is). */
+  /** Return caller-tolerated statuses and absent resources. A missing retain endpoint is a failed write. */
   async req(
     method: string,
     url: string,
@@ -420,16 +422,20 @@ export class HindsightClient {
     // Hard cap on EVERY request: a stalled server (pool deadlock, network) must degrade to a
     // memoryless turn — never hang a host that awaits us (opencode blocks its BOOT on plugin init).
     const payload = body ? JSON.stringify(body) : undefined;
+    const tolerateNotFound = method !== "POST" || url !== this.bankUrl("/memories");
+    const tolerates = (status: number): boolean => (status === 404 && tolerateNotFound) || tolerate.includes(status);
     let r: Response;
     for (let attempt = 0, waited = 0; ; attempt++) {
+      let rateLimitFailure: RouterHttpFailure | undefined;
       try {
-      r = await this.fetchWithAuth(url, {
-        method,
-        body: payload,
-        signal: AbortSignal.timeout(timeoutMs),
-      }, timeoutMs);
+        r = await this.fetchWithAuth(url, {
+          method,
+          body: payload,
+          signal: AbortSignal.timeout(timeoutMs),
+        }, timeoutMs);
       } catch (error) {
-        if (!(error instanceof RouterRequestError) || (error.statusCode !== 404 && error.statusCode !== 429 && !tolerate.includes(error.statusCode))) throw error;
+        if (!(error instanceof RouterRequestError) || (error.statusCode !== 429 && !tolerates(error.statusCode))) throw error;
+        rateLimitFailure = error.routerFailure;
         r = new Response(null, { status: error.statusCode,
           ...(error.statusCode === 429 ? { headers: { "retry-after": String(error.retryAfterMs / 1000) } } : {}) });
       }
@@ -438,11 +444,11 @@ export class HindsightClient {
       const backoff = Math.min(RETRY_AFTER_CEILING_MS, RATE_LIMIT_BACKOFF_MS * 2 ** attempt);
       const wait =
         Math.min(RETRY_AFTER_CEILING_MS, Math.max(asked, backoff)) * (1 + Math.random() / 2);
-      if (waited + wait > this.rateLimitPatienceMs) throw new RateLimitedError(asked);
+      if (waited + wait > this.rateLimitPatienceMs) throw new RateLimitedError(asked, rateLimitFailure);
       await sleep(wait);
       waited += wait;
     }
-    if (!r.ok && r.status !== 404 && !tolerate.includes(r.status))
+    if (!r.ok && !tolerates(r.status))
       throw new Error(
         `memory request failed (${r.status})`
       );
@@ -734,7 +740,7 @@ export class HindsightClient {
     // fails as a permanent 403 so the hook neither retries nor falls back.
     const result = await readAcrossBanks(this.transport, "reflect", { query, budget: opts.budget ?? "high" }, { timeoutMs: opts.timeoutMs, maxTokens: 4096 })
       .catch((error: unknown) => {
-        if (error instanceof RecallAuthorizationError) throw new ReflectError(error.message, 403, false, { cause: error });
+        if (error instanceof RecallAuthorizationError) throw new ReflectError(error.message, 403, false, { cause: error }, error.routerFailure);
         throw error;
       });
     // Router deviation: a 502 hindsight_unsafe_response means that the router withheld the answer.
@@ -746,7 +752,10 @@ export class HindsightClient {
       // Router deviation: name each bank and its failure class, so the agent sees why (#516).
       // Diagnostics record only the error class, never this message.
       const reasons = result.failures.map(({ bank, reason }) => `${bank}: ${reason}`).join(", ");
-      throw new ReflectError(`reflection unavailable for all assigned banks (${reasons})`, 503, false);
+      // Report one actual response pair in bank order, preferring a known router code.
+      const httpFailures = result.failures.map(({ routerFailure }) => routerFailure);
+      const failure = httpFailures.find((detail) => detail?.errorCode) ?? httpFailures.find(Boolean);
+      throw new ReflectError(`reflection unavailable for all assigned banks (${reasons})`, 503, false, undefined, failure);
     }
     if (result.partial) this.log("partial memory read: assigned bank unavailable");
     return [...result.results.map(item => item.text ?? item.content ?? ""), withheld].filter(Boolean).join("\n\n");

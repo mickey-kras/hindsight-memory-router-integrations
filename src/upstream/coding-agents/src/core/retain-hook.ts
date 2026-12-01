@@ -9,10 +9,11 @@
  * ONLY the transcript write-back: recall, git ingest, seeding and the memory tools keep working,
  * which is what separates it from the `disabled` kill switch.
  *
- * The pure logic lives in `buildRetain` (path + client in, void out) so it's unit-testable
+ * The write-back logic lives in `buildRetain` (path + client in) so it's unit-testable
  * without stdin; `runRetainHook` is thin plumbing around it, mirroring `runHook`/`buildHookOutput`
  * in core/hook.ts.
  */
+import { createHash } from "node:crypto";
 import { harnessTransport } from "@memory-router/coding-agents/runtime";
 import { deriveBankIdOrSkip } from "./bank";
 import { retainLiveSession } from "./chat";
@@ -23,6 +24,7 @@ import { log, setLogLevel } from "./log";
 import type { ClientOpts } from "./hindsight";
 import { HindsightClient } from "./hindsight";
 import type { RetainCursorStore } from "./retain-cursor";
+import { retainFailureMessage, shouldShowRetainNotice } from "./retain-notice";
 import { buildRetainStamp, type RetainStamp } from "./retain-stamp";
 import { fileCursorStore, fileUsageCursorStore, sessionRootDir } from "./session-cache";
 import { readClaudeTranscript } from "./transcript";
@@ -65,6 +67,8 @@ export interface RetainHookSpec {
   /** Optional event gate for one entry point registered on multiple host events. Evaluated before
    *  config loading or daemon startup, so irrelevant notifications stay cheap no-ops. */
   accept?(event: Record<string, unknown>): boolean;
+  /** Encode a user-facing warning for a host that supports one on Stop. */
+  emitNotice?(message: string): unknown;
   /** Harness-specific transcript parser. Defaults to the Claude JSONL reader. */
   readTranscript?: TranscriptReader;
   /** Harness-specific decoder for `lastAssistantMessage`. Defaults to identity. */
@@ -95,7 +99,8 @@ interface RetainClient {
 /**
  * Pure retain logic: read the transcript, and if it has any usable turns, upsert the full
  * conversation under `conversation:<sessionId>`. A transcript with no usable turns (e.g. only
- * tool calls / meta lines) is a no-op — nothing worth remembering. Fail-open: never throws.
+ * tool calls / meta lines) is a no-op. A write-back failure is logged and passed to the
+ * optional outcome callback as a sanitized notice.
  */
 export async function buildRetain(args: {
   harness: string;
@@ -117,6 +122,7 @@ export async function buildRetain(args: {
   toolPrefix?: string;
   /** Injectable for tests; defaults to the per-session temp file. */
   usageCursors?: UsageCursorStore;
+  onWriteBack?(failure?: string): void | Promise<void>;
 }): Promise<void> {
   const { harness, sessionId, transcriptPath, client } = args;
   const readTranscript = args.readTranscript ?? readClaudeTranscript;
@@ -160,6 +166,7 @@ export async function buildRetain(args: {
   if (!client) return;
   const startTs = turns[0]?.timestamp ?? new Date().toISOString();
   const t0 = Date.now();
+  let failure: string | undefined;
   try {
     await retainLiveSession(client as HindsightClient, sessionId, turns, startTs, harness, {
       cursors: args.cursors ?? fileCursorStore(harness),
@@ -179,10 +186,12 @@ export async function buildRetain(args: {
       error: e,
       session: sessionId,
     });
+    failure = retainFailureMessage(e);
   }
+  await args.onWriteBack?.(failure);
 }
 
-/** Run one Stop-hook invocation: stdin event in, no stdout output (a Stop hook injects nothing). */
+/** Run one Stop-hook invocation. Successful and ordinary failures stay silent on stdout. */
 export async function runRetainHook(
   spec: RetainHookSpec,
   makeClient: (opts: ClientOpts) => RetainClient = (o) => new HindsightClient(o)
@@ -271,5 +280,12 @@ export async function runRetainHook(
       bankId,
       sessionId: sessionId || "no-session",
     }),
+    onWriteBack: sessionId ? async (failure) => {
+      const key = createHash("sha256").update(JSON.stringify([cfg.apiUrl, bankId, sessionId])).digest("hex");
+      if (await shouldShowRetainNotice(spec.harness, key, failure !== undefined) && failure) {
+        if (spec.emitNotice) process.stdout.write(JSON.stringify(spec.emitNotice(failure)));
+        else process.stderr.write(`[memory-router] ${failure}\n`);
+      }
+    } : undefined,
   });
 }

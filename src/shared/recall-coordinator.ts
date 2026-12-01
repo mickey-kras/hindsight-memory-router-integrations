@@ -1,6 +1,7 @@
 import type { RouterClient } from "./authenticated-client-factory.js";
 import { formatRecallItem, type RecallItem, recallItemText } from "./recall-item.js";
 import { isAuthorizationError, isTransientRequestError } from "./request-error.js";
+import { routerHttpFailure, type RouterHttpFailure } from "./router-http-failure.js";
 import { BankScopeDeniedError, isUnsafeResponseError, RouterRequestError } from "./router-transport.js";
 
 export type { RecallItem } from "./recall-item.js";
@@ -30,6 +31,7 @@ export type ReadFailureReason = "timeout" | "rate-limited" | "unavailable" | "de
 export interface ReadFailure {
   bank: string;
   reason: ReadFailureReason;
+  routerFailure?: RouterHttpFailure;
 }
 
 export interface CoordinatedRecallResult {
@@ -57,7 +59,11 @@ export class RecallAuthorizationError extends Error {
   readonly statusCode = 403;
   readonly bank: string;
   readonly operation: ReadOperation;
-  constructor(bank: string, operation: ReadOperation = "recall") {
+  constructor(
+    bank: string,
+    operation: ReadOperation = "recall",
+    readonly routerFailure?: RouterHttpFailure,
+  ) {
     super(`${operation} authorization denied for bank ${bank}`);
     this.name = "RecallAuthorizationError";
     this.bank = bank;
@@ -148,20 +154,22 @@ function mergeSettledResults(
   settled.forEach((outcome, index) => {
     const bank = banks[index];
     if (outcome.status === "rejected") {
+      const failure = operation === "reflect" ? routerHttpFailure(outcome.reason) : undefined;
+      const details = failure ? { routerFailure: failure } : {};
       if (outcome.reason instanceof BankScopeDeniedError) {
         deniedBanks.push(bank);
         failedBanks.push(bank);
-        failures.push({ bank, reason: "denied" });
+        failures.push({ bank, reason: "denied", ...details });
         return;
       }
-      if (isAuthorizationError(outcome.reason)) throw new RecallAuthorizationError(bank, operation);
+      if (isAuthorizationError(outcome.reason)) throw new RecallAuthorizationError(bank, operation, failure);
       if (isUnsafeResponseError(outcome.reason)) {
         blockedBanks.push(bank);
         return;
       }
       if (!isTransientRequestError(outcome.reason)) throw outcome.reason;
       failedBanks.push(bank);
-      failures.push({ bank, reason: notAsked.has(bank) ? "not asked" : failureReason(outcome.reason) });
+      failures.push({ bank, reason: notAsked.has(bank) ? "not asked" : failureReason(outcome.reason), ...details });
       return;
     }
     if (outcome.value.blocked) {
@@ -177,7 +185,8 @@ function mergeSettledResults(
       }
     }
   });
-  if (deniedBanks.length === banks.length) throw new RecallAuthorizationError(deniedBanks[0], operation);
+  if (deniedBanks.length === banks.length)
+    throw new RecallAuthorizationError(deniedBanks[0], operation, failures[0]?.routerFailure);
   return { merged: [...representatives.values()], failedBanks, failures, blockedBanks };
 }
 
