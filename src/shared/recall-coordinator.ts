@@ -74,7 +74,7 @@ export class RecallAuthorizationError extends Error {
 function timeoutAfter(
   ms: number,
   controller: AbortController,
-  observedFailure: () => RouterRequestError | undefined,
+  onTimeout: () => RouterRequestError | undefined,
 ): {
   promise: Promise<never>;
   timer: ReturnType<typeof setTimeout>;
@@ -84,7 +84,7 @@ function timeoutAfter(
     rejectTimeout = reject;
   });
   const timer = setTimeout(() => {
-    const failure = observedFailure() ?? new DOMException(`recall timed out after ${ms}ms`, "TimeoutError");
+    const failure = onTimeout() ?? new DOMException(`recall timed out after ${ms}ms`, "TimeoutError");
     controller.abort();
     rejectTimeout(failure);
   }, ms);
@@ -263,9 +263,10 @@ export class RecallCoordinator {
 
     // Banks that the deadline reached before their request was sent.
     const notAsked = new Set<string>();
+    let deadlineExpired = false;
     const readBank = async (bank: string): Promise<BankRecallResult> => {
       const remaining = deadline - Date.now();
-      if (remaining <= 0) {
+      if (deadlineExpired || remaining <= 0) {
         notAsked.add(bank);
         throw new DOMException(`recall timed out after ${request.timeoutMs}ms`, "TimeoutError");
       }
@@ -274,7 +275,10 @@ export class RecallCoordinator {
       const onHttpFailure = (error: RouterRequestError): void => {
         responseFailure = error;
       };
-      const timeout = timeoutAfter(remaining, controller, () => responseFailure);
+      const timeout = timeoutAfter(remaining, controller, () => {
+        deadlineExpired = true;
+        return responseFailure;
+      });
       try {
         const call = client.recall(bank, request.query, {
           maxTokens: perBankTokens,

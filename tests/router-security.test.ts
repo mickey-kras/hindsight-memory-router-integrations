@@ -483,7 +483,11 @@ describe("multi-bank read execution", () => {
         }),
     );
     const { client } = transport(send);
-    expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 20, maxTokens: 100 })).toEqual({
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    const result = await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 20, maxTokens: 100 }).finally(
+      () => clock.mockRestore(),
+    );
+    expect(result).toEqual({
       results: [],
       partial: true,
       failedBanks: ["A", "B", "C"],
