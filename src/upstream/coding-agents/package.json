@@ -1,6 +1,6 @@
 {
   "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-  "version": "0.8.26",
+  "version": "0.8.27",
   "repository": {
     "type": "git",
     "url": "https://github.com/mickey-kras/hindsight-memory-router-integrations.git",
@@ -128,7 +128,7 @@
     "vite": ">=6.4.3 <7.0.0",
     "toml": ">=5.0.1 <6.0.0",
     "glob": "14.0.6",
-    "minimatch": "11.0.5",
+    "minimatch": "11.0.10",
     "cross-spawn": "7.1.2"
   }
 }
