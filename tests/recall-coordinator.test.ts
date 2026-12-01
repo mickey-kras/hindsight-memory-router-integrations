@@ -220,6 +220,7 @@ describe("RecallCoordinator", () => {
       results: [{ text: "ok", score: 1 }],
       partial: true,
       failedBanks: ["dev"],
+      failures: [{ bank: "dev", reason: "denied" }],
       blockedBanks: [],
     });
     const denied = coordinator.recall(
@@ -280,7 +281,7 @@ describe("RecallCoordinator", () => {
       banks: [],
       timeoutMs: 1000,
     });
-    expect(result).toEqual({ results: [], partial: false, failedBanks: [], blockedBanks: [] });
+    expect(result).toEqual({ results: [], partial: false, failedBanks: [], failures: [], blockedBanks: [] });
   });
 
   it.each([0, -1, 1.5, Number.NaN])("rejects invalid timeout %s", async (timeoutMs) => {
@@ -326,7 +327,10 @@ describe("RecallCoordinator", () => {
     expect(result.results).toEqual([{ text: "same" }, { id: "a" }, { id: "b" }]);
   });
 
-  it.each([408, 429])("returns partial recall for HTTP %i", async (statusCode) => {
+  it.each([
+    [408, "timeout"],
+    [429, "rate-limited"],
+  ] as const)("returns partial recall for HTTP %i", async (statusCode, reason) => {
     const result = await new RecallCoordinator().recall(fakeClient({ main: { error: httpError(statusCode) } }), {
       query: "q",
       banks: ["main"],
@@ -336,6 +340,7 @@ describe("RecallCoordinator", () => {
       results: [],
       partial: true,
       failedBanks: ["main"],
+      failures: [{ bank: "main", reason }],
       blockedBanks: [],
     });
   });
@@ -346,7 +351,7 @@ describe("RecallCoordinator", () => {
       banks: ["main"],
       timeoutMs: 1000,
     });
-    expect(result).toEqual({ results: [], partial: false, failedBanks: [], blockedBanks: [] });
+    expect(result).toEqual({ results: [], partial: false, failedBanks: [], failures: [], blockedBanks: [] });
   });
 
   it.each([
@@ -370,6 +375,7 @@ describe("RecallCoordinator", () => {
       results: [{ text: "ok", score: 1 }],
       partial: true,
       failedBanks: ["malformed"],
+      failures: [{ bank: "malformed", reason: "unavailable" }],
       blockedBanks: [],
     });
   });
@@ -401,6 +407,7 @@ describe("RecallCoordinator", () => {
       results: [structured, { id: "lower", score: 0.5 }],
       partial: true,
       failedBanks: ["malformed"],
+      failures: [{ bank: "malformed", reason: "unavailable" }],
       blockedBanks: [],
     });
     const tokens = Math.ceil(JSON.stringify({ results: [structured] }, null, 2).length / 4);
@@ -462,7 +469,7 @@ describe("blocked recall responses", () => {
       fakeClient({ main: { response: { results: [{ text: SECRET }], blocked: true } } }),
       { ...request, banks: ["main"] },
     );
-    expect(result).toEqual({ results: [], partial: false, failedBanks: [], blockedBanks: ["main"] });
+    expect(result).toEqual({ results: [], partial: false, failedBanks: [], failures: [], blockedBanks: ["main"] });
   });
 
   it("returns the results of other banks when one bank is blocked", async () => {
@@ -481,6 +488,7 @@ describe("blocked recall responses", () => {
       ],
       partial: false,
       failedBanks: [],
+      failures: [],
       blockedBanks: ["dev"],
     });
   });
@@ -493,7 +501,13 @@ describe("blocked recall responses", () => {
       }),
       { ...request, banks: ["main", "dev"] },
     );
-    expect(result).toEqual({ results: [], partial: true, failedBanks: ["dev"], blockedBanks: ["main"] });
+    expect(result).toEqual({
+      results: [],
+      partial: true,
+      failedBanks: ["dev"],
+      failures: [{ bank: "dev", reason: "unavailable" }],
+      blockedBanks: ["main"],
+    });
   });
 
   it.each(["true", 1, 0, null, false, {}, [true]])("ignores a blocked value of the wrong type: %j", async (blocked) => {
@@ -501,7 +515,13 @@ describe("blocked recall responses", () => {
       fakeClient({ main: { response: { results: [{ text: "kept" }], blocked } } }),
       { ...request, banks: ["main"] },
     );
-    expect(result).toEqual({ results: [{ text: "kept" }], partial: false, failedBanks: [], blockedBanks: [] });
+    expect(result).toEqual({
+      results: [{ text: "kept" }],
+      partial: false,
+      failedBanks: [],
+      failures: [],
+      blockedBanks: [],
+    });
   });
 
   it("maps a 502 unsafe-response rejection to a blocked bank and a plain 502 to a failed bank", async () => {
@@ -517,6 +537,7 @@ describe("blocked recall responses", () => {
       results: [{ text: "answer" }],
       partial: true,
       failedBanks: ["creative"],
+      failures: [{ bank: "creative", reason: "unavailable" }],
       blockedBanks: ["dev"],
     });
   });

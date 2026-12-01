@@ -923,8 +923,59 @@ it("reports a plain 502 reflect failure without the withheld message", async () 
   await expect(client.reflect("query", { timeoutMs: 100 })).rejects.toMatchObject({
     name: "ReflectError",
     status: 503,
-    message: "reflection unavailable for all assigned banks",
+    message: "reflection unavailable for all assigned banks (A: unavailable, B: unavailable)",
   });
+});
+
+it("names each bank and its failure class when reflect fails for all banks", async () => {
+  const dir = setup();
+  vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const target = String(url);
+    if (target.endsWith("/banks/A/reflect"))
+      return Response.json({ error: "principal_throttled", message: BLOCKED_SECRET }, { status: 429 });
+    if (target.endsWith("/banks/B/reflect"))
+      return Response.json({ error: "hindsight_timeout", message: BLOCKED_SECRET }, { status: 504 });
+    return Response.json({ results: [], roots: [] });
+  });
+  const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+  const message = "reflection unavailable for all assigned banks (A: rate-limited, B: timeout)";
+  await expect(client.reflect("query", { timeoutMs: 100 })).rejects.toMatchObject({
+    name: "ReflectError",
+    status: 503,
+    message,
+  });
+  const reflect = required(
+    buildKnowledgeTools(client, "A", { harness: "codex" }).find((tool) => tool.name === "hindsight_reflect"),
+    "hindsight_reflect",
+  );
+  const answer = await reflect.handler({ query: "why" });
+  expect(answer.isError).toBe(true);
+  expect(JSON.parse(answer.content[0].text)).toEqual({ error: message });
+  await buildHookOutput({
+    harness: "codex",
+    prompt: "query",
+    cfg: resolveConfig({ autoReflect: true }),
+    client,
+    cacheFile: join(dir, "cache.json"),
+  });
+  const events = diagEvents(dir);
+  expect(events).toContainEqual(expect.objectContaining({ event: "reflect_failed", status: 503 }));
+  expect(JSON.stringify(events)).not.toMatch(/"(A|B)"|banks? [AB]|[AB]: /);
+  expect(JSON.stringify([answer, events])).not.toContain(BLOCKED_SECRET);
+});
+
+it("keeps a 401 reflect failure an authorization error without the per-bank list", async () => {
+  setup();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("denied", { status: 401 }));
+  const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+  const error = await client.reflect("query", { timeoutMs: 100 }).catch((e: unknown) => e);
+  expect(error).toMatchObject({
+    name: "ReflectError",
+    status: 403,
+    message: "reflect authorization denied for bank A",
+  });
+  expect(String((error as Error).message)).not.toContain("unavailable");
 });
 
 it("injects the withheld notice for a blocked recall and ignores a blocked value of the wrong type", async () => {

@@ -25,6 +25,11 @@ It does not support wildcards, dynamic banks, fallback identities or fallback cr
   Reflect stops at the first bank that gives an answer, and the other banks get no request.
   An empty answer, a blocked answer, a skipped bank or a transient failure moves reflect to the next bank.
   A local model with one inference slot can thus complete a reflect before the deadline.
+- If no bank gives a reflect answer, the error names each bank and the class of its failure.
+  The classes are `timeout`, `rate-limited`, `unavailable`, `denied` and `not asked`.
+  `not asked` means that the deadline ended before reflect sent a request to that bank.
+  The error never contains a response body or the text of a server error.
+  Example: `reflection unavailable for all assigned banks (A: rate-limited, B: timeout)`.
 - Any 401/403 discards the entire read result, with one exception for reflect. Network failures and 408/429/5xx failures allow partial reads.
 - Banks in `additionalReadBanks` need `memory.recall`. They do not need `memory.reflect`.
   A reflect 403 on a bank in `additionalReadBanks` skips that bank and reports it in `failedBanks`. The credential stays usable.

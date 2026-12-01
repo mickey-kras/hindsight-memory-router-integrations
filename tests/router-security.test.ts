@@ -367,6 +367,7 @@ describe("router unsafe-response code", () => {
       results: [{ text: "answer B" }],
       partial: false,
       failedBanks: [],
+      failures: [],
       blockedBanks: ["A"],
     });
     expect(send).toHaveBeenCalledTimes(2);
@@ -386,6 +387,7 @@ describe("router unsafe-response code", () => {
       results: [{ text: "kept", score: 1 }],
       partial: false,
       failedBanks: [],
+      failures: [],
       blockedBanks: ["B"],
     });
   });
@@ -415,6 +417,7 @@ describe("multi-bank read execution", () => {
       results: [{ text: "retained" }],
       partial: true,
       failedBanks: ["A"],
+      failures: [{ bank: "A", reason: "unavailable" }],
     });
     expect(send).toHaveBeenCalledTimes(2);
   });
@@ -433,6 +436,7 @@ describe("multi-bank read execution", () => {
       results: [{ text: "read bank answer" }],
       partial: false,
       failedBanks: [],
+      failures: [],
       blockedBanks: [],
     });
     expect(peak).toBe(1);
@@ -450,6 +454,7 @@ describe("multi-bank read execution", () => {
     expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 100, maxTokens: 100 })).toMatchObject({
       results: [{ text: "read bank answer" }],
       failedBanks: ["A"],
+      failures: [{ bank: "A", reason: "rate-limited" }],
     });
     expect(send).toHaveBeenCalledTimes(2);
   });
@@ -465,6 +470,11 @@ describe("multi-bank read execution", () => {
       results: [],
       partial: true,
       failedBanks: ["A", "B", "C"],
+      failures: [
+        { bank: "A", reason: "timeout" },
+        { bank: "B", reason: "not asked" },
+        { bank: "C", reason: "not asked" },
+      ],
       blockedBanks: [],
     });
     expect(send).toHaveBeenCalledTimes(1);
@@ -512,6 +522,7 @@ describe("multi-bank read execution", () => {
       results: [{ text: "read bank memory" }],
       partial: true,
       failedBanks: ["B"],
+      failures: [{ bank: "B", reason: "denied" }],
       blockedBanks: [],
     });
     expect(client.hasCredentials()).toBe(true);

@@ -743,7 +743,10 @@ export class HindsightClient {
     if (withheld) this.recordWithheld("reflect", result.blockedBanks.length);
     if (withheld && result.results.length === 0) throw new ReflectWithheldError(withheld);
     if (result.failedBanks.length === this.visibleBanks().length) {
-      throw new ReflectError("reflection unavailable for all assigned banks", 503, false);
+      // Router deviation: name each bank and its failure class, so the agent sees why (#516).
+      // Diagnostics record only the error class, never this message.
+      const reasons = result.failures.map(({ bank, reason }) => `${bank}: ${reason}`).join(", ");
+      throw new ReflectError(`reflection unavailable for all assigned banks (${reasons})`, 503, false);
     }
     if (result.partial) this.log("partial memory read: assigned bank unavailable");
     return [...result.results.map(item => item.text ?? item.content ?? ""), withheld].filter(Boolean).join("\n\n");
