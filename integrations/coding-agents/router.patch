@@ -1,9 +1,9 @@
 diff --git a/DEVIATIONS.md b/DEVIATIONS.md
 new file mode 100644
-index 0000000..cca1174
+index 0000000..e596c50
 --- /dev/null
 +++ b/DEVIATIONS.md
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,171 @@
 +# Router deviations
 +
 +- Managed harness identity, HTTPS endpoint, token environment references, and explicit path mappings replace upstream configuration for endpoints, tokens and dynamic banks.
@@ -12,6 +12,9 @@ index 0000000..cca1174
 +- Recall and reflect use the shared coordinator to read multiple banks. Other reads need an explicit bank address.
 +- A 401/403 response is terminal. Runtime environment resolution on each request replaces upstream credential retry.
 +  Exception: a reflect 403 on a bank in `additionalReadBanks` skips only that bank. These banks need `memory.recall`, not `memory.reflect`.
++- Memory Router can block a recall (`"blocked": true`) or a reflect (502 `hindsight_unsafe_response`) because of its content policy.
++  `src/core/hindsight.ts` adds a fixed notice with the bank names to the recall and reflect results. `ReflectWithheldError` reports a reflect with no other answer.
++  `src/core/hook.ts` injects that notice. The `recall_withheld` and `reflect_withheld` diagnostics record only a bank count.
 +- Optional human mode resolves a short-lived session from native OS secure storage on every request.
 +  Browser login uses the router's loopback OIDC exchange with PKCE. Sign-out revokes and deletes the session.
 +  Persistent application credentials remain separate.
@@ -1786,7 +1789,7 @@ diff --git a/package-lock.json b/npm-shrinkwrap.json
 similarity index 75%
 rename from package-lock.json
 rename to npm-shrinkwrap.json
-index db7c1f9..b98a9b3 100644
+index db7c1f9..3ffe63c 100644
 --- a/package-lock.json
 +++ b/npm-shrinkwrap.json
 @@ -1,4 +1,4 @@
@@ -1794,14 +1797,14 @@ index db7c1f9..b98a9b3 100644
 -  "name": "@vectorize-io/hindsight-coding-agents",
 -  "version": "0.8.2",
 +  "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+  "version": "0.8.23",
++  "version": "0.8.24",
    "lockfileVersion": 3,
 @@ -7,4 +7,12 @@
      "": {
 -      "name": "@vectorize-io/hindsight-coding-agents",
 -      "version": "0.8.2",
 +      "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+      "version": "0.8.23",
++      "version": "0.8.24",
 +      "dependencies": {
 +        "@modelcontextprotocol/sdk": "^1.32.1",
 +        "@napi-rs/keyring": "2.1.2",
@@ -6180,7 +6183,7 @@ index db7c1f9..b98a9b3 100644
 -      "dev": true,
        "license": "ISC",
 diff --git a/package.json b/package.json
-index 93436a9..dc99eb0 100644
+index 93436a9..2e328f5 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,8 +1,8 @@
@@ -6188,7 +6191,7 @@ index 93436a9..dc99eb0 100644
 -  "name": "@vectorize-io/hindsight-coding-agents",
 -  "version": "0.8.2",
 +  "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+  "version": "0.8.23",
++  "version": "0.8.24",
    "repository": {
      "type": "git",
 -    "url": "https://github.com/vectorize-io/hindsight.git",
@@ -10558,14 +10561,14 @@ index 823d7d6..9563ebe 100644
 +    expect(calls.some((k) => k.url.includes("/pages/"))).toBe(true);
    });
 diff --git a/src/core/hindsight.ts b/src/core/hindsight.ts
-index f6ac73b..f742870 100644
+index f6ac73b..dac10ac 100644
 --- a/src/core/hindsight.ts
 +++ b/src/core/hindsight.ts
 @@ -1 +1,6 @@
 +import { AccessDeniedError, visibleBanks } from "@memory-router/shared/bank-access";
 +import { harnessTransport } from "@memory-router/coding-agents/runtime";
 +import { readAcrossBanks } from "@memory-router/shared/read-execution";
-+import { RecallAuthorizationError } from "@memory-router/shared/recall-coordinator";
++import { RecallAuthorizationError, withheldNotice } from "@memory-router/shared/recall-coordinator";
 +import { RouterRequestError, boundedRetryAfterMs, type RouterTransport } from "@memory-router/shared/router-transport";
  /**
 @@ -8,5 +13,3 @@
@@ -10574,21 +10577,25 @@ index f6ac73b..f742870 100644
    buildPageTrigger,
 -  codingBankManifest,
    type CustomPagesConfig,
-@@ -30,3 +33,3 @@ export const USER_AGENT = `hindsight-coding-agents/${PKG_VERSION}`;
+@@ -24,2 +27,3 @@ import {
+ import { version as PKG_VERSION } from "../../package.json";
++import { diag } from "./diag";
+ import { pool, semverGte, sleep } from "./util";
+@@ -30,3 +34,3 @@ export const USER_AGENT = `hindsight-coding-agents/${PKG_VERSION}`;
  
 -/** One node of GET /knowledge-base/tree. Only the fields this client reads. */
 +/** One node of GET /pages/tree. Only the fields this client reads. */
  export interface KnowledgeNode {
-@@ -83,3 +86,3 @@ export function resolveRetainScopes(
+@@ -83,3 +87,3 @@ export function resolveRetainScopes(
    if (configured !== "per_source") return configured;
 -  const sources = [...new Set((tags ?? []).filter((t) => t.startsWith("source:")))].sort();
 +  const sources = [...new Set((tags ?? []).filter((t) => t.startsWith("source:")))].sort((a, b) => a.localeCompare(b));
    return [[], ...sources.map((s) => [s])];
-@@ -103,2 +106,3 @@ export const DEFAULT_OBSERVATION_SCOPES: ObservationScopes = "shared";
+@@ -103,2 +107,3 @@ export const DEFAULT_OBSERVATION_SCOPES: ObservationScopes = "shared";
  export interface ClientOpts {
 +  routerHarness?: string;
    apiUrl: string;
-@@ -123,7 +127,3 @@ export interface ClientOpts {
+@@ -123,7 +128,3 @@ export interface ClientOpts {
    recallOptions?: Record<string, unknown>;
 -  /** Re-read the bearer token from the LIVE config, for hosts that outlive their credential.
 -   *  `apiToken` alone is a construction-time snapshot: a long-lived host (dsh, Cline, Kilo, the
@@ -10597,7 +10604,7 @@ index f6ac73b..f742870 100644
 -   *  401, so the happy path never touches the filesystem. See `core/host-client.ts`. */
 +  /** Deprecated compatibility input. Only the managed principal token environment is used. */
    tokenProvider?: () => string | undefined;
-@@ -171,7 +171,3 @@ export class RateLimitedError extends Error {
+@@ -171,7 +172,3 @@ export class RateLimitedError extends Error {
  export function retryAfterMs(header: string | null | undefined): number {
 -  if (!header) return 0;
 -  const secs = Number(header.trim());
@@ -10606,7 +10613,7 @@ index f6ac73b..f742870 100644
 -  return Number.isNaN(at) ? 0 : Math.max(0, at - Date.now());
 +  return boundedRetryAfterMs(header);
  }
-@@ -332,37 +328,6 @@ function shapePage(page: unknown): unknown {
+@@ -332,29 +329,9 @@ function shapePage(page: unknown): unknown {
  
 -/** Undici's cross-version handle on the dispatcher Node's global `fetch` uses. */
 -const GLOBAL_DISPATCHER = Symbol.for("undici.globalDispatcher.1");
@@ -10635,8 +10642,15 @@ index f6ac73b..f742870 100644
 -    (dispatch: Dispatch) => (opts: Record<string, unknown>, handler: unknown) =>
 -      dispatch({ ...opts, headersTimeout: 0, bodyTimeout: 0 }, handler)
 -  );
--}
--
++/** Router deviation: the router's content policy withheld the reflect answer and no other bank
++ *  answered. The message names the banks and never carries answer content. */
++export class ReflectWithheldError extends ReflectError {
++  constructor(message: string) {
++    super(message, 502, false);
++    this.name = "ReflectWithheldError";
++  }
+ }
+@@ -362,7 +339,5 @@ function signalOnlyDispatcher(): unknown {
  export class HindsightClient {
 +  private readonly transport: RouterTransport;
 +  private readonly routerHarness: string | undefined;
@@ -10646,7 +10660,7 @@ index f6ac73b..f742870 100644
 -  private token: string | undefined;
 -  private readonly tokenProvider?: () => string | undefined;
    readonly bank: string;
-@@ -381,6 +346,8 @@ export class HindsightClient {
+@@ -381,6 +356,8 @@ export class HindsightClient {
  
 -  constructor(o: ClientOpts) {
 -    this.apiUrl = o.apiUrl.replace(/\/$/, "");
@@ -10659,7 +10673,7 @@ index f6ac73b..f742870 100644
 +    if (o.apiUrl.replace(/\/+$/, "") !== this.apiUrl) throw new AccessDeniedError();
 +    this.transport.bankUrl(o.bank);
      this.bank = o.bank;
-@@ -398,63 +365,30 @@ export class HindsightClient {
+@@ -398,63 +375,32 @@ export class HindsightClient {
  
 -  /** The credential in use, for diagnostics. Never log or report the VALUE — booleans only. */
 -  get apiToken(): string | undefined {
@@ -10741,15 +10755,17 @@ index f6ac73b..f742870 100644
 +      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
 +      const result = await readAcrossBanks(this.transport, "recall", body, { timeoutMs, maxTokens: 4096, signal: init.signal ?? undefined });
 +      if (result.partial) this.log("partial memory read: assigned bank unavailable");
-+      return Response.json({ results: result.results });
++      // Router deviation: name the banks whose recall the router's content policy withheld.
++      if (result.blockedBanks.length) this.recordWithheld("recall", result.blockedBanks.length);
++      return Response.json({ results: result.results, ...(result.blockedBanks.length ? { blocked_banks: result.blockedBanks } : {}) });
 +    }
 +    return this.transport.request(url, init);
    }
-@@ -478,2 +412,3 @@ export class HindsightClient {
+@@ -478,2 +424,3 @@ export class HindsightClient {
      for (let attempt = 0, waited = 0; ; attempt++) {
 +      try {
        r = await this.fetchWithAuth(url, {
-@@ -482,3 +417,8 @@ export class HindsightClient {
+@@ -482,3 +429,8 @@ export class HindsightClient {
          signal: AbortSignal.timeout(timeoutMs),
 -      });
 +      }, timeoutMs);
@@ -10759,24 +10775,24 @@ index f6ac73b..f742870 100644
 +          ...(error.statusCode === 429 ? { headers: { "retry-after": String(error.retryAfterMs / 1000) } } : {}) });
 +      }
        if (r.status !== 429 || tolerate.includes(429)) break;
-@@ -494,3 +434,3 @@ export class HindsightClient {
+@@ -494,3 +446,3 @@ export class HindsightClient {
        throw new Error(
 -        `${method} ${url} -> ${r.status} ${await r.text()}${this.authHint(r.status)}`
 +        `memory request failed (${r.status})`
        );
-@@ -558,3 +498,4 @@ export class HindsightClient {
+@@ -558,3 +510,4 @@ export class HindsightClient {
          return semverGte(j.api_version, MIN_IDEMPOTENT_RETAIN_VERSION);
 -      } catch {
 +      } catch (error) {
 +        if (error instanceof AccessDeniedError) throw error;
          /* unreachable or not our API's JSON — try the next path */
-@@ -578,3 +519,4 @@ export class HindsightClient {
+@@ -578,3 +531,4 @@ export class HindsightClient {
        return j.config?.store_document_text !== false;
 -    } catch {
 +    } catch (error) {
 +      if (error instanceof AccessDeniedError) throw error;
        return true;
-@@ -640,13 +582,4 @@ export class HindsightClient {
+@@ -640,13 +594,4 @@ export class HindsightClient {
  
 -  /** Configure the bank: POST the coding bank manifest to /import (missions, retain strategies,
 -   *  entity labels), then seed knowledge pages when the server supports them. Both halves are
@@ -10792,7 +10808,7 @@ index f6ac73b..f742870 100644
 +  /** Seed knowledge pages for an operator-provisioned bank. Bank creation, reset and
 +   *  configuration belong to the router operator; the client only maintains pages. */
    async configureBank(
-@@ -666,25 +599,3 @@ export class HindsightClient {
+@@ -666,25 +611,3 @@ export class HindsightClient {
    ): Promise<void> {
 -    if (opts.reset) {
 -      await this.req("DELETE", this.bankUrl());
@@ -10819,7 +10835,7 @@ index f6ac73b..f742870 100644
 -    }
 +    if (opts.reset || opts.manage === true) throw new AccessDeniedError();
      await this.seedPages(opts.pageTrigger, opts.pages, opts.customPages);
-@@ -692,21 +603,2 @@ export class HindsightClient {
+@@ -692,21 +615,2 @@ export class HindsightClient {
  
 -  /**
 -   * This bank's own config OVERRIDES, or undefined when there are none to read.
@@ -10841,7 +10857,7 @@ index f6ac73b..f742870 100644
 -  }
 -
    /** Explicitly delete one document (and its cascaded memory units/links). Background sync must
-@@ -719,13 +611,22 @@ export class HindsightClient {
+@@ -719,13 +623,22 @@ export class HindsightClient {
     *  failed/cancelled), so filter by status. Powers syncStatus's "extractions drained" check. */
 -  async activeOperations(): Promise<number> {
 -    const r = await this.req("GET", this.bankUrl("/operations"));
@@ -10873,12 +10889,12 @@ index f6ac73b..f742870 100644
 -      return 0;
 +      throw new RouterRequestError(502);
      }
-@@ -759,3 +660,3 @@ export class HindsightClient {
+@@ -759,3 +672,3 @@ export class HindsightClient {
          try {
 -          const r = await this.fetchWithAuth(this.bankUrl(`/operations/${id}`), { method: "GET" });
 +          const r = await this.fetchWithAuth(this.bankUrl(`/operations/${encodeURIComponent(id)}`), { method: "GET" });
            if (r.status === 429) {
-@@ -783,5 +684,18 @@ export class HindsightClient {
+@@ -783,5 +696,18 @@ export class HindsightClient {
            }
 -        } catch {
 -          /* transient — retry next cycle */
@@ -10899,7 +10915,7 @@ index f6ac73b..f742870 100644
 +      }, (_index, error) => {
 +        if (error instanceof AccessDeniedError) throw error;
        });
-@@ -806,29 +720,14 @@ export class HindsightClient {
+@@ -806,29 +732,25 @@ export class HindsightClient {
    async reflect(query: string, opts: { budget?: string; timeoutMs: number }): Promise<string> {
 -    const ctrl = new AbortController();
 -    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
@@ -10933,76 +10949,96 @@ index f6ac73b..f742870 100644
 -      throw e;
 -    } finally {
 -      clearTimeout(timer);
++    // Router deviation: a 502 hindsight_unsafe_response means that the router withheld the answer.
++    // With no answer from another bank, fail with a message that says so. Otherwise add the notice.
++    const withheld = result.blockedBanks.length ? withheldNotice("reflect", result.blockedBanks) : "";
++    if (withheld) this.recordWithheld("reflect", result.blockedBanks.length);
++    if (withheld && result.results.length === 0) throw new ReflectWithheldError(withheld);
 +    if (result.failedBanks.length === this.visibleBanks().length) {
 +      throw new ReflectError("reflection unavailable for all assigned banks", 503, false);
      }
 +    if (result.partial) this.log("partial memory read: assigned bank unavailable");
-+    return result.results.map(item => item.text ?? item.content ?? "").join("\n\n");
++    return [...result.results.map(item => item.text ?? item.content ?? ""), withheld].filter(Boolean).join("\n\n");
++  }
++
++  /** Diagnostics record the operation and the number of banks only: no bank names and no content. */
++  private recordWithheld(operation: "recall" | "reflect", count: number): void {
++    this.log("memory withheld by the router content policy");
++    diag(this.routerHarness ?? "unknown", `${operation}_withheld`, { count });
    }
-@@ -880,3 +779,3 @@ export class HindsightClient {
+@@ -856,4 +778,6 @@ export class HindsightClient {
+     if (r.status === 404) return [];
+-    const j = (await r.json()) as { results?: { text?: string }[] };
+-    return (j.results ?? []).map((x) => (x.text ?? "").trim()).filter(Boolean);
++    const j = (await r.json()) as { results?: { text?: string }[]; blocked_banks?: string[] };
++    const texts = (j.results ?? []).map((x) => (x.text ?? "").trim()).filter(Boolean);
++    // Router deviation: the notice is the last entry, so the caller never reads a withheld recall as empty.
++    return j.blocked_banks?.length ? [...texts, withheldNotice("recall", j.blocked_banks)] : texts;
+   }
+@@ -880,3 +804,3 @@ export class HindsightClient {
      if (this.knowledgePagesSupported === false) throw new KnowledgePagesUnavailableError();
 -    const r = await this.req("GET", this.bankUrl("/knowledge-base/tree"));
 +    const r = await this.req("GET", this.bankUrl("/pages/tree"));
      if (await this.pagesUnsupported(r)) throw new KnowledgePagesUnavailableError();
-@@ -932,3 +831,3 @@ export class HindsightClient {
+@@ -932,3 +856,3 @@ export class HindsightClient {
        "GET",
 -      this.bankUrl(`/knowledge-base/pages/${encodeURIComponent(pageId)}`)
 +      this.bankUrl(`/pages/${encodeURIComponent(pageId)}`)
      );
-@@ -951,3 +850,3 @@ export class HindsightClient {
+@@ -951,3 +875,3 @@ export class HindsightClient {
        "GET",
 -      this.bankUrl(`/knowledge-base/search${q}`),
 +      this.bankUrl(`/pages/search${q}`),
        undefined,
-@@ -982,3 +881,3 @@ export class HindsightClient {
+@@ -982,3 +906,3 @@ export class HindsightClient {
     *
 -   * Matched by NAME, not id: `/knowledge-base/pages` mints its own `kp-…` id, so a stable
 +   * Matched by NAME, not id: `/pages` mints its own `kp-…` id, so a stable
     * client-chosen id isn't available to match on (unlike the old mental-model path, which keyed
-@@ -1029,3 +928,3 @@ export class HindsightClient {
+@@ -1029,3 +953,3 @@ export class HindsightClient {
          // the outcome we wanted anyway, so tolerate it rather than failing the whole run.
 -        const r = await this.req("POST", this.bankUrl("/knowledge-base/pages"), body, [409]);
 +        const r = await this.req("POST", this.bankUrl("/pages"), body, [409]);
          if (await this.pagesUnsupported(r)) {
-@@ -1072,3 +971,3 @@ export class HindsightClient {
+@@ -1072,3 +996,3 @@ export class HindsightClient {
            "PATCH",
 -          this.bankUrl(`/knowledge-base/nodes/${encodeURIComponent(hit.id)}`),
 +          this.bankUrl(`/pages/nodes/${encodeURIComponent(hit.id)}`),
            patch
-@@ -1137,3 +1036,3 @@ export class HindsightClient {
+@@ -1137,3 +1061,3 @@ export class HindsightClient {
          "PATCH",
 -        this.bankUrl(`/knowledge-base/nodes/${encodeURIComponent(page.id)}`),
 +        this.bankUrl(`/pages/nodes/${encodeURIComponent(page.id)}`),
          patch
-@@ -1158,4 +1057,4 @@ export class HindsightClient {
+@@ -1158,4 +1082,4 @@ export class HindsightClient {
          .toLowerCase()
 -        .replace(/[^a-z0-9]+/g, "-")
 -        .replace(/^-+|-+$/g, "")
 +        .replaceAll(/[^a-z0-9]+/g, "-")
 +        .replaceAll(/(?:^-+)|(?:-+$)/g, "")
          .slice(0, 60) || "initiative"
-@@ -1186,3 +1085,3 @@ export class HindsightClient {
+@@ -1186,3 +1110,3 @@ export class HindsightClient {
    }): Promise<{ page_id: string }> {
 -    // `/knowledge-base/pages` mints its OWN page id (kp-…); we can't set it. So for a new initiative
 +    // `/pages` mints its OWN page id (kp-…); we can't set it. So for a new initiative
      // we create the page first and adopt the server-assigned id — that id is what the return value
-@@ -1198,3 +1097,3 @@ export class HindsightClient {
+@@ -1198,3 +1122,3 @@ export class HindsightClient {
        // the server's page default happens to be, which is only coincidentally PAGE_MAX_TOKENS.
 -      const r = await this.req("POST", this.bankUrl("/knowledge-base/pages"), {
 +      const r = await this.req("POST", this.bankUrl("/pages"), {
          name: args.title,
-@@ -1239,3 +1138,3 @@ export class HindsightClient {
+@@ -1239,3 +1163,3 @@ export class HindsightClient {
      try {
 -      const tree = (await (await this.req("GET", this.bankUrl("/knowledge-base/tree"))).json()) as {
 +      const tree = (await (await this.req("GET", this.bankUrl("/pages/tree"))).json()) as {
          roots?: { id?: string; kind?: string; name?: string }[];
-@@ -1246,3 +1145,4 @@ export class HindsightClient {
+@@ -1246,3 +1170,4 @@ export class HindsightClient {
        if (hit?.id) return hit.id;
 -    } catch {
 +    } catch (error) {
 +      if (error instanceof AccessDeniedError) throw error;
        /* fall through to create */
-@@ -1250,5 +1150,6 @@ export class HindsightClient {
+@@ -1250,5 +1175,6 @@ export class HindsightClient {
      try {
 -      const r = await this.req("POST", this.bankUrl("/knowledge-base/folders"), { name });
 +      const r = await this.req("POST", this.bankUrl("/pages/folders"), { name });
@@ -11119,7 +11155,7 @@ index 98a832a..f798b92 100644
 +    expect(client.listPages).toHaveBeenCalledTimes(2);
    });
 diff --git a/src/core/hook.ts b/src/core/hook.ts
-index 57ea089..1a7e0e4 100644
+index 57ea089..109a4bb 100644
 --- a/src/core/hook.ts
 +++ b/src/core/hook.ts
 @@ -1 +1,4 @@
@@ -11127,11 +11163,15 @@ index 57ea089..1a7e0e4 100644
 +import { AccessDeniedError } from "@memory-router/shared/bank-access";
 +import { harnessTransport, managedReadScope } from "@memory-router/coding-agents/runtime";
  /**
-@@ -28,3 +31,3 @@ import { applyBankConfig, loadConfig } from "./config";
+@@ -28,6 +31,6 @@ import { applyBankConfig, loadConfig } from "./config";
  import { diag, diagFilePath, readHookEvent } from "./diag";
 -import { describeError, log, setLogLevel } from "./log";
 +import { log, setLogLevel } from "./log";
  import { startBackgroundSeed } from "./seed";
+ import type { ClientOpts } from "./hindsight";
+-import { HindsightClient, ReflectError } from "./hindsight";
++import { HindsightClient, ReflectError, ReflectWithheldError } from "./hindsight";
+ import { brandWord } from "./brand";
 @@ -48,2 +51,5 @@ import {
    stashPendingContext,
 +  pendingContextKey,
@@ -11164,12 +11204,18 @@ index 57ea089..1a7e0e4 100644
 +    if (e instanceof AccessDeniedError) throw e;
 +    diag(harness, `${event}_failed`, { ms: Date.now() - t0, error: e });
      return undefined;
-@@ -262,3 +272,3 @@ export async function buildHookOutput(args: {
+@@ -258,2 +268,5 @@ export async function buildHookOutput(args: {
+   let fallback: string | null | undefined;
++  // Router deviation: set when the router's content policy withheld the reflect answer. The agent
++  // gets this fixed notice, so it does not conclude that the bank has no memory.
++  let withheld: string | undefined;
+   const deferInitialReflect = cached.deferInitialReflect === true;
+@@ -262,3 +275,3 @@ export async function buildHookOutput(args: {
      // one; this marker is deliberately consumed below so prompt two remains eligible to reflect.
 -    diag(harness, "reflect_deferred_new_bank", { query: prompt.slice(0, 80) });
 +    diag(harness, "reflect_deferred_new_bank");
    } else if (cfg.autoInject === "pages" && reflectAnswer === undefined) {
-@@ -311,8 +321,5 @@ export async function buildHookOutput(args: {
+@@ -311,8 +324,5 @@ export async function buildHookOutput(args: {
          chars: reflectAnswer.length,
 -        query: prompt.slice(0, 80),
 -        // Verbatim injected synthesis — the ONLY durable record of what the agent actually saw
@@ -11179,12 +11225,14 @@ index 57ea089..1a7e0e4 100644
      } catch (e) {
 +      if (e instanceof AccessDeniedError) throw e;
        // A failure is RETRYABLE, not an answer — `resolveInjection` leaves it unresolved until the
-@@ -329,3 +336,3 @@ export async function buildHookOutput(args: {
+@@ -328,4 +338,5 @@ export async function buildHookOutput(args: {
+       reflectFailed = true;
++      if (e instanceof ReflectWithheldError) withheld = e.message;
        log.warn(harness, "reflect failed — session runs without memory", {
 -        error: describeError(e),
 +        error: e,
        });
-@@ -333,7 +340,5 @@ export async function buildHookOutput(args: {
+@@ -333,7 +344,5 @@ export async function buildHookOutput(args: {
          ms: Date.now() - t0,
 -        bank: client.bank,
          timeoutMs,
@@ -11194,30 +11242,31 @@ index 57ea089..1a7e0e4 100644
 +        status: e instanceof ReflectError ? e.status : undefined,
 +        error: e,
        });
-@@ -357,2 +362,3 @@ export async function buildHookOutput(args: {
+@@ -357,2 +366,3 @@ export async function buildHookOutput(args: {
      } catch (e) {
 +      if (e instanceof AccessDeniedError) throw e;
        diag(
-@@ -362,3 +368,3 @@ export async function buildHookOutput(args: {
+@@ -362,3 +372,3 @@ export async function buildHookOutput(args: {
            ms: Date.now() - t0,
 -          error: describeError(e),
 +          error: e,
          }
-@@ -381,3 +387,3 @@ export async function buildHookOutput(args: {
+@@ -381,3 +391,4 @@ export async function buildHookOutput(args: {
    // pass if compaction or drift makes it need memory again.
 -  if (reflectAnswer && reflectRanThisTurn) blocks.push(buildSystemInjection(reflectAnswer));
 +  if (reflectAnswer && reflectRanThisTurn) blocks.push(buildSystemInjection(reflectAnswer, cfg.toolPrefix));
++  if (withheld) blocks.push(`<hindsight_memory>\n${withheld}\n</hindsight_memory>`);
    // Knowledge pages are NOT auto-injected: the agent pulls them through
-@@ -390,2 +396,3 @@ export async function buildHookOutput(args: {
+@@ -390,2 +401,3 @@ export async function buildHookOutput(args: {
          reflectOnNewGoals: cfg.autoInject !== "reflect",
 +        toolPrefix: cfg.toolPrefix,
          extra: cfg.toolGuideExtra,
-@@ -405,3 +412,3 @@ export async function buildHookOutput(args: {
+@@ -405,3 +417,3 @@ export async function buildHookOutput(args: {
    } else if (reflectRanThisTurn && reflectAnswer) {
 -    const q = prompt.replace(/\s+/g, " ").trim();
 +    const q = prompt.replaceAll(/\s+/g, " ").trim();
      const excerpt = q.length > 48 ? `${q.slice(0, 48)}…` : q;
-@@ -410,5 +417,5 @@ export async function buildHookOutput(args: {
+@@ -410,5 +422,5 @@ export async function buildHookOutput(args: {
        cfg.autoInject === "reflect" ? reflectAnswer : reflectAnswer.split("\n").slice(1).join("\n");
 -    const preview = body.replace(/\s+/g, " ").trim();
 +    const preview = body.replaceAll(/\s+/g, " ").trim();
@@ -11225,12 +11274,12 @@ index 57ea089..1a7e0e4 100644
 -      `${brandWord()} · goal: recall this repo's past decisions about “${excerpt}”\n` +
 +      `${brandWord(cfg.toolPrefix)} · goal: recall this repo's past decisions about “${excerpt}”\n` +
        `↳ ${preview.length > 140 ? `${preview.slice(0, 140)}…` : preview}`;
-@@ -420,3 +427,3 @@ export async function buildHookOutput(args: {
+@@ -420,3 +432,3 @@ export async function buildHookOutput(args: {
      // HOOK_INJECT_ATTEMPTS times per session.
 -    notice = `${brandWord()} · no memory this turn — see ${diagFilePath()}`;
 +    notice = `${brandWord(cfg.toolPrefix)} · no memory this turn — see ${diagFilePath()}`;
    }
-@@ -438,8 +445,2 @@ export async function runHook(
+@@ -438,8 +450,2 @@ export async function runHook(
    const { prompt: rawPrompt, cwd: rawCwd, sessionId } = spec.parse(ev);
 -  if (spec.toolHook?.accept(ev)) {
 -    // Runs on every tool call, so it does nothing but hand over what a prompt hook stashed.
@@ -11239,12 +11288,12 @@ index 57ea089..1a7e0e4 100644
 -    return;
 -  }
    if (spec.requireCwd && !rawCwd) return;
-@@ -447,3 +448,3 @@ export async function runHook(
+@@ -447,3 +453,3 @@ export async function runHook(
    const prompt = (rawPrompt || "").trim();
 -  if (!prompt) return;
 +  if (!prompt && !spec.toolHook?.accept(ev)) return;
  
-@@ -456,10 +457,2 @@ export async function runHook(
+@@ -456,10 +462,2 @@ export async function runHook(
  
 -  // Before any network work, and deliberately before the bank is resolved: the journal is this
 -  // session's only record of what the user said, and a slow or unreachable server must not be able
@@ -11255,7 +11304,7 @@ index 57ea089..1a7e0e4 100644
 -  }
 -
    const out = (context: string | undefined, notice?: string) =>
-@@ -477,4 +470,46 @@ export async function runHook(
+@@ -477,4 +475,46 @@ export async function runHook(
    }
 +  if (spec.toolHook?.accept(ev)) {
 +    if (!sessionId) return;
@@ -11303,7 +11352,7 @@ index 57ea089..1a7e0e4 100644
 +    routerHarness: cfg.routerHarness,
 +      apiUrl: cfg.apiUrl,
      apiToken: cfg.apiToken,
-@@ -493,5 +528,6 @@ export async function runHook(
+@@ -493,5 +533,6 @@ export async function runHook(
    if (cfg.autoSeed !== false && !existsSync(cacheFile)) {
 -    startBackgroundSeed(cwd, { limit: cfg.seedLimit, harness: spec.harness });
 +    await startBackgroundSeed(cwd, { limit: cfg.seedLimit, harness: spec.harness });
@@ -11311,7 +11360,7 @@ index 57ea089..1a7e0e4 100644
  
 +  const handoffScope = spec.toolHook && sessionId ? managedReadScope(cfg.routerHarness, cwd, sessionRoot) : undefined;
    const output = await buildHookOutput({ harness: spec.harness, prompt, cfg, client, cacheFile });
-@@ -505,7 +541,12 @@ export async function runHook(
+@@ -505,7 +546,12 @@ export async function runHook(
    ) {
 -    startBackgroundSeed(cwd, { limit: cfg.seedLimit, harness: spec.harness });
 +    await startBackgroundSeed(cwd, { limit: cfg.seedLimit, harness: spec.harness });

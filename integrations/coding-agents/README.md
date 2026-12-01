@@ -137,6 +137,22 @@ Reflect skips a bank in `additionalReadBanks` that returns 403 and uses the resu
 The write bank needs both scopes. A reflect 403 on the write bank fails the hook and the reflect tool.
 The error and the `reflect_failed` diagnostic record status 403 for reflect.
 
+Memory Router can block a recall or reflect response because of its content policy. A blocked response is not an empty bank.
+The integration returns the results from the other banks and adds a notice with the bank names.
+The first line is the notice for recall. The second line is the notice for reflect.
+
+```text
+Memory from bank <bank> was withheld by the router's content policy. This is not an empty result.
+Reflect answer from bank <bank> was withheld by the router's content policy. This is not an empty answer.
+```
+
+The notice is in the hook context and in the result of the reflect tool. It never contains blocked content.
+Sometimes the router blocks the reflect answer of each bank that gives an answer.
+Then reflect fails, and the error message is the notice.
+
+The `reflect_failed` diagnostic then records status 502. The hook tries the page and recall fallback.
+The `recall_withheld` and `reflect_withheld` diagnostics record the number of blocked banks in `count`. They record no bank names.
+
 Other reads for banks, configuration and pages use an explicit assigned bank. Mutations can target only the write bank.
 
 The operator manages bank configuration (`manageBankConfig: false`). Before ingestion, configure coding missions and strategies.

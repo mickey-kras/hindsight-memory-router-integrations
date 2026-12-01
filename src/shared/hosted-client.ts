@@ -47,6 +47,8 @@ export interface RecallResult extends FacadeObject {
 }
 export interface RecallResponse extends FacadeObject {
   results: RecallResult[];
+  /** Present only when the router withheld the combined response under its content policy. */
+  blocked?: true;
 }
 // The router validates reflect with RecallBody; extension fields remain open.
 export type ReflectRequest = RecallRequest & FacadeObject;
@@ -191,7 +193,11 @@ export class HostedRouterClient {
       )
     )
       throw new RouterRequestError(502);
-    return { ...data, results: data.results as RecallResult[] };
+    // Only the boolean true marks a blocked response. A blocked response never supplies results.
+    const { blocked, ...rest } = data;
+    return blocked === true
+      ? { ...rest, results: [], blocked: true }
+      : { ...rest, results: data.results as RecallResult[] };
   }
   async reflect(bank: string, body: ReflectRequest, options?: RequestOptions): Promise<ReflectResponse> {
     const data = await this.request(bank, "/reflect", "POST", body, options);

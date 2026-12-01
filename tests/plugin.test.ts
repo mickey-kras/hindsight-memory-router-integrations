@@ -29,6 +29,8 @@ vi.mock("node:os", async (importOriginal) => ({ ...(await importOriginal<typeof 
 const TOKEN_MAIN = `mr_main-key_${"a".repeat(64)}`;
 const TOKEN_BACKEND = `mr_backend-key_${"b".repeat(64)}`;
 
+const BLOCKED_SECRET = "blocked secret content";
+
 function pluginConfig(queueDir: string) {
   return {
     routerUrl: "https://router.example.test",
@@ -115,6 +117,7 @@ function instrumentedStack(
     recalls: Array<{ bank: string; query: string }>;
     retains: Array<{ bank: string; content: string }>;
     recallResults?: Record<string, Array<{ text?: string; content?: string; type?: string; score: number }>>;
+    blockedBanks?: string[];
   },
 ): RoutingStack {
   const config = pluginConfig(queueDir);
@@ -137,6 +140,8 @@ function instrumentedStack(
         },
         async recall(bank, query) {
           sink.recalls.push({ bank, query });
+          // The router sends an empty list with the flag. The results here prove that the client drops them.
+          if (sink.blockedBanks?.includes(bank)) return { results: [{ text: BLOCKED_SECRET }], blocked: true };
           return { results: sink.recallResults?.[bank] ?? [] };
         },
       };
@@ -993,6 +998,7 @@ describe("plugin wiring", () => {
         results: [{ text: "partial memory" }],
         partial: true,
         failedBanks: ["dev"],
+        blockedBanks: [],
       })
       .mockRejectedValueOnce(new RecallAuthorizationError("main"))
       .mockRejectedValueOnce(new Error("network down"));
@@ -1010,6 +1016,108 @@ describe("plugin wiring", () => {
       expect.objectContaining({ principal: "main", op: "recall", outcome: "failure", errorClass: "access_denied" }),
       expect.objectContaining({ principal: "main", op: "recall", outcome: "failure", errorClass: "operation_failed" }),
     ]);
+  });
+
+  it("tells the agent when the router withheld recall for one bank and keeps the other results", async () => {
+    const api = makeApi(queueDir);
+    const sink = {
+      constructed: [] as Array<{ apiKey: string; agentHeader: string }>,
+      recalls: [] as Array<{ bank: string; query: string }>,
+      retains: [] as Array<{ bank: string; content: string }>,
+      recallResults: { main: [{ text: "main note", score: 0.9 }] },
+      blockedBanks: ["dev"],
+    };
+    registerWithStack(api, instrumentedStack(queueDir, sink));
+    const result = (await api.hook("before_prompt_build")({ prompt: "a query" }, { agentId: "main" })) as {
+      prependContext: string;
+    };
+    expect(result.prependContext).toContain("- main note");
+    expect(result.prependContext).toContain(
+      "Memory from bank dev was withheld by the router's content policy. This is not an empty result.",
+    );
+    expect(result.prependContext).toMatch(/^<hindsight_memories>[\s\S]*<\/hindsight_memories>$/);
+    expect(api.logger.warn).toHaveBeenCalledWith("recall withheld by the router content policy: banks: dev");
+    expect(auditRecords(api)).toEqual([
+      expect.objectContaining({ principal: "main", op: "recall", outcome: "success", bankId: "main" }),
+      expect.objectContaining({
+        principal: "main",
+        op: "recall",
+        outcome: "failure",
+        bankId: "dev",
+        errorClass: "content_blocked",
+      }),
+    ]);
+    const visible = JSON.stringify([result, api.logger.info.mock.calls, api.logger.warn.mock.calls]);
+    expect(visible).not.toContain(BLOCKED_SECRET);
+  });
+
+  it("injects only the notice when the router withheld recall for every bank", async () => {
+    const api = makeApi(queueDir);
+    const sink = {
+      constructed: [] as Array<{ apiKey: string; agentHeader: string }>,
+      recalls: [] as Array<{ bank: string; query: string }>,
+      retains: [] as Array<{ bank: string; content: string }>,
+      blockedBanks: ["main", "dev"],
+    };
+    registerWithStack(api, instrumentedStack(queueDir, sink));
+    const result = (await api.hook("before_prompt_build")({ prompt: "a query" }, { agentId: "main" })) as {
+      prependContext: string;
+    };
+    expect(result.prependContext).toContain(
+      "Memory from banks main, dev was withheld by the router's content policy. This is not an empty result.",
+    );
+    expect(result.prependContext).not.toContain(BLOCKED_SECRET);
+    expect(auditRecords(api)).toEqual([
+      expect.objectContaining({ op: "recall", outcome: "failure", bankId: "main,dev", errorClass: "content_blocked" }),
+    ]);
+  });
+
+  it("states withheld banks in the recall tool result and never reports them as no memories", async () => {
+    const api = makeApi(queueDir);
+    const sink = {
+      constructed: [] as Array<{ apiKey: string; agentHeader: string }>,
+      recalls: [] as Array<{ bank: string; query: string }>,
+      retains: [] as Array<{ bank: string; content: string }>,
+      recallResults: { dev: [{ text: "dev note", score: 0.9 }] } as Record<
+        string,
+        Array<{ text: string; score: number }>
+      >,
+      blockedBanks: ["dev-best-practices"],
+    };
+    registerWithStack(api, instrumentedStack(queueDir, sink));
+    const tools = api.toolFactories[0].factory({ agentId: "backend" }) as Array<{
+      name: string;
+      execute(id: string, params: Record<string, unknown>): Promise<{ content: Array<{ text: string }> }>;
+    }>;
+    const recallTool = required(
+      tools.find((t) => t.name === "agent_knowledge_recall"),
+      "agent_knowledge_recall",
+    );
+    const partial = await recallTool.execute("call-1", { query: "testing" });
+    expect(partial.content[0].text).toBe(
+      "- dev note\n\nMemory from bank dev-best-practices was withheld by the router's content policy. This is not an empty result.",
+    );
+    sink.blockedBanks = ["dev", "dev-best-practices"];
+    const all = await recallTool.execute("call-2", { query: "testing" });
+    expect(all.content[0].text).toBe(
+      "Memory from banks dev, dev-best-practices was withheld by the router's content policy. This is not an empty result.",
+    );
+    expect(auditRecords(api)).toEqual([
+      expect.objectContaining({ op: "agent_knowledge_recall", outcome: "success", bankId: "dev" }),
+      expect.objectContaining({
+        op: "agent_knowledge_recall",
+        outcome: "failure",
+        bankId: "dev-best-practices",
+        errorClass: "content_blocked",
+      }),
+      expect.objectContaining({
+        op: "agent_knowledge_recall",
+        outcome: "failure",
+        bankId: "dev,dev-best-practices",
+        errorClass: "content_blocked",
+      }),
+    ]);
+    expect(JSON.stringify([partial, all, api.logger.info.mock.calls])).not.toContain(BLOCKED_SECRET);
   });
 
   it("enforces retain filters, reports failures, and manages the flush service", async () => {

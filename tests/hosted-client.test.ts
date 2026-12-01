@@ -281,6 +281,34 @@ describe("hosted router facade contract", () => {
       statusCode: 502,
     });
   });
+  it("marks a blocked recall, drops its results and ignores a blocked value of the wrong type", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    fetcher.mockResolvedValueOnce(Response.json({ results: [{ id: "1", text: "blocked secret" }], blocked: true }));
+    await expect(new HostedRouterClient(config).recall("read", { query: "fact" })).resolves.toEqual({
+      results: [],
+      blocked: true,
+    });
+    for (const blocked of ["true", 1, null, false]) {
+      fetcher.mockResolvedValueOnce(Response.json({ results: [{ id: "1", text: "kept" }], blocked }));
+      await expect(new HostedRouterClient(config).recall("read", { query: "fact" })).resolves.toEqual({
+        results: [{ id: "1", text: "kept" }],
+      });
+    }
+  });
+  it("gives the unsafe-response code for a blocked reflect without the router message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation(async () =>
+          Response.json({ error: "hindsight_unsafe_response", message: "blocked secret" }, { status: 502 }),
+        ),
+    );
+    const error = await new HostedRouterClient(config).reflect("read", { query: "fact" }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ statusCode: 502, code: "hindsight_unsafe_response" });
+    expect(String((error as Error).message)).toBe("memory request failed (502)");
+  });
   it("bounds payloads and response bodies, and handles missing/empty resources", async () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);

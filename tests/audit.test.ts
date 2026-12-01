@@ -3,7 +3,7 @@ import { formatMemoryOperationAudit, memoryOperationErrorClass } from "../src/sh
 import { AccessDeniedError } from "../src/shared/bank-access.js";
 import { CredentialResolutionError, UnknownPrincipalError } from "../src/shared/principal-credential-resolver.js";
 import { RecallAuthorizationError } from "../src/shared/recall-coordinator.js";
-import { RouterRequestError } from "../src/shared/router-transport.js";
+import { RouterRequestError, UNSAFE_RESPONSE_CODE } from "../src/shared/router-transport.js";
 import { RetainAuthorizationError } from "../src/shared/retain-coordinator.js";
 
 describe("memoryOperationErrorClass", () => {
@@ -12,6 +12,8 @@ describe("memoryOperationErrorClass", () => {
     [new RecallAuthorizationError("bank"), "access_denied"],
     [new RetainAuthorizationError("bank"), "access_denied"],
     [new RouterRequestError(503), "router_request_failed"],
+    [new RouterRequestError(502), "router_request_failed"],
+    [new RouterRequestError(502, 0, UNSAFE_RESPONSE_CODE), "content_blocked"],
     [new UnknownPrincipalError("ghost"), "identity_resolution_failed"],
     [new CredentialResolutionError("missing-token"), "identity_resolution_failed"],
     [new Error("boom"), "operation_failed"],

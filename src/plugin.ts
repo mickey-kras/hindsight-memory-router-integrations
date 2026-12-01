@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { TOOL_NAMES } from "@vectorize-io/hindsight-agent-sdk";
 import {
+  CONTENT_BLOCKED_ERROR_CLASS,
   formatMemoryOperationAudit,
   type MemoryAuditLogger,
   memoryOperationErrorClass,
@@ -18,7 +19,13 @@ import {
   type RouterPluginConfig,
   UnknownPrincipalError,
 } from "./shared/principal-credential-resolver.js";
-import { RecallAuthorizationError, RecallCoordinator, type RecallItem } from "./shared/recall-coordinator.js";
+import {
+  type CoordinatedRecallResult,
+  RecallAuthorizationError,
+  RecallCoordinator,
+  type RecallItem,
+  withheldNotice,
+} from "./shared/recall-coordinator.js";
 import { formatRecallItem } from "./shared/recall-item.js";
 import {
   RetainAuthorizationError,
@@ -205,6 +212,26 @@ function auditLogger(log: { info(msg: string): void }): MemoryAuditLogger {
   return safeAuditLogger((event) => log.info(formatMemoryOperationAudit(event)));
 }
 
+// Records a completed read. Banks that the router blocked get a separate content_blocked failure event.
+function auditRead(
+  audit: MemoryAuditLogger,
+  log: { warn(msg: string): void },
+  event: { principal: string; op: string },
+  banks: readonly string[],
+  recalled: CoordinatedRecallResult,
+): string | undefined {
+  const blocked = recalled.blockedBanks;
+  const unblocked = banks.filter((bank) => !blocked.includes(bank));
+  if (unblocked.length > 0) audit({ ...event, outcome: "success", bankId: unblocked.join(",") });
+  if (recalled.partial) {
+    log.warn(`partial recall: banks unavailable: ${recalled.failedBanks.join(", ")}`);
+  }
+  if (blocked.length === 0) return undefined;
+  audit({ ...event, outcome: "failure", bankId: blocked.join(","), errorClass: CONTENT_BLOCKED_ERROR_CLASS });
+  log.warn(`recall withheld by the router content policy: banks: ${blocked.join(", ")}`);
+  return withheldNotice("recall", blocked);
+}
+
 function sessionKeyFor(event: PluginHookEvent, ctx: PluginHookAgentContext | undefined): string | undefined {
   if (typeof ctx?.sessionKey === "string") {
     return ctx.sessionKey;
@@ -349,17 +376,16 @@ function registerRecallHook(api: MoltbotPluginAPI, stack: RoutingStack): void {
           types: config.recallTypes,
           preferObservations: config.preferObservations,
         });
-        audit({ principal, op: "recall", outcome: "success", bankId: banks.join(",") });
-        if (recalled.partial) {
-          log.warn(`partial recall: banks unavailable: ${recalled.failedBanks.join(", ")}`);
-        }
+        const withheld = auditRead(audit, log, { principal, op: "recall" }, banks, recalled);
         const ranked = config.recallTopK ? recalled.results.slice(0, config.recallTopK) : recalled.results;
-        if (ranked.length === 0) {
+        if (ranked.length === 0 && !withheld) {
           return;
         }
+        // The notice tells the agent that a bank has memory that the router withheld. It has no memory content.
+        const body = [formatMemories(ranked), withheld].filter(Boolean).join("\n\n");
         const contextMessage = `<hindsight_memories>\n${
           config.recallPromptPreamble || DEFAULT_RECALL_PROMPT_PREAMBLE
-        }\nCurrent time - ${formatCurrentTimeForRecall()}\n\n${formatMemories(ranked)}\n</hindsight_memories>`;
+        }\nCurrent time - ${formatCurrentTimeForRecall()}\n\n${body}\n</hindsight_memories>`;
         switch (config.recallInjectionPosition ?? RUNTIME_DEFAULTS.recallInjectionPosition) {
           case "append":
             return { appendSystemContext: contextMessage };
@@ -693,20 +719,18 @@ function knowledgeRecallTool(
           budget: config.recallBudget,
           preferObservations: config.preferObservations,
         });
-        audit({
-          principal: route.credentials.principalId,
-          op: tool.name,
-          outcome: "success",
-          bankId: route.recallBanks.join(","),
-        });
-        if (recalled.partial) {
-          log.warn(`partial recall: banks unavailable: ${recalled.failedBanks.join(", ")}`);
-        }
+        const withheld = auditRead(
+          audit,
+          log,
+          { principal: route.credentials.principalId, op: tool.name },
+          route.recallBanks,
+          recalled,
+        );
         return {
           content: [
             {
               type: "text",
-              text: formatMemories(recalled.results) || "No memories found.",
+              text: [formatMemories(recalled.results), withheld].filter(Boolean).join("\n\n") || "No memories found.",
             },
           ],
           details: {},

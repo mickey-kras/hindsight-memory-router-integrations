@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { RouterClient } from "../src/shared/authenticated-client-factory.js";
-import { RecallAuthorizationError, RecallCoordinator, type RecallItem } from "../src/shared/recall-coordinator.js";
+import {
+  RecallAuthorizationError,
+  RecallCoordinator,
+  type RecallItem,
+  withheldNotice,
+} from "../src/shared/recall-coordinator.js";
 import { recallItemText } from "../src/shared/recall-item.js";
-import { BankScopeDeniedError } from "../src/shared/router-transport.js";
+import { BankScopeDeniedError, RouterRequestError, UNSAFE_RESPONSE_CODE } from "../src/shared/router-transport.js";
 
 it("uses one item-text precedence for display, dedupe, and budgeting", () => {
   expect(recallItemText({ text: "text", content: "content" })).toBe("text");
@@ -211,7 +216,12 @@ describe("RecallCoordinator", () => {
       fakeClient({ main: { results: [{ text: "ok", score: 1 }] }, dev: { error: new BankScopeDeniedError() } }),
       { query: "q", banks: ["main", "dev"], timeoutMs: 1000, operation: "reflect" },
     );
-    expect(partial).toEqual({ results: [{ text: "ok", score: 1 }], partial: true, failedBanks: ["dev"] });
+    expect(partial).toEqual({
+      results: [{ text: "ok", score: 1 }],
+      partial: true,
+      failedBanks: ["dev"],
+      blockedBanks: [],
+    });
     const denied = coordinator.recall(
       fakeClient({ main: { error: new BankScopeDeniedError() }, dev: { error: new BankScopeDeniedError() } }),
       { query: "q", banks: ["main", "dev"], timeoutMs: 1000, operation: "reflect" },
@@ -270,7 +280,7 @@ describe("RecallCoordinator", () => {
       banks: [],
       timeoutMs: 1000,
     });
-    expect(result).toEqual({ results: [], partial: false, failedBanks: [] });
+    expect(result).toEqual({ results: [], partial: false, failedBanks: [], blockedBanks: [] });
   });
 
   it.each([0, -1, 1.5, Number.NaN])("rejects invalid timeout %s", async (timeoutMs) => {
@@ -326,6 +336,7 @@ describe("RecallCoordinator", () => {
       results: [],
       partial: true,
       failedBanks: ["main"],
+      blockedBanks: [],
     });
   });
 
@@ -335,7 +346,7 @@ describe("RecallCoordinator", () => {
       banks: ["main"],
       timeoutMs: 1000,
     });
-    expect(result).toEqual({ results: [], partial: false, failedBanks: [] });
+    expect(result).toEqual({ results: [], partial: false, failedBanks: [], blockedBanks: [] });
   });
 
   it.each([
@@ -355,7 +366,12 @@ describe("RecallCoordinator", () => {
       fakeClient({ healthy: { results: [{ text: "ok", score: 1 }] }, malformed: { response } }),
       { query: "q", banks: ["malformed", "healthy"], timeoutMs: 1000, maxTokens: 100 },
     );
-    expect(result).toEqual({ results: [{ text: "ok", score: 1 }], partial: true, failedBanks: ["malformed"] });
+    expect(result).toEqual({
+      results: [{ text: "ok", score: 1 }],
+      partial: true,
+      failedBanks: ["malformed"],
+      blockedBanks: [],
+    });
   });
 
   it.each([401, 403])("still fails closed on HTTP %i alongside a malformed bank", async (statusCode) => {
@@ -385,6 +401,7 @@ describe("RecallCoordinator", () => {
       results: [structured, { id: "lower", score: 0.5 }],
       partial: true,
       failedBanks: ["malformed"],
+      blockedBanks: [],
     });
     const tokens = Math.ceil(JSON.stringify({ results: [structured] }, null, 2).length / 4);
     expect((await coordinator.recall(client, { ...request, maxTokens: tokens })).results).toEqual([structured]);
@@ -435,3 +452,84 @@ it.each(["document_id", "type", "unused_metadata"])(
     expect(result.results).toEqual([{ text: "safe", score: 0.5 }]);
   },
 );
+
+describe("blocked recall responses", () => {
+  const request = { query: "q", timeoutMs: 1000 };
+  const SECRET = "blocked secret content";
+
+  it("reports a single blocked bank and never returns its content", async () => {
+    const result = await new RecallCoordinator().recall(
+      fakeClient({ main: { response: { results: [{ text: SECRET }], blocked: true } } }),
+      { ...request, banks: ["main"] },
+    );
+    expect(result).toEqual({ results: [], partial: false, failedBanks: [], blockedBanks: ["main"] });
+  });
+
+  it("returns the results of other banks when one bank is blocked", async () => {
+    const result = await new RecallCoordinator().recall(
+      fakeClient({
+        main: { results: [{ text: "a", score: 0.9 }] },
+        dev: { response: { results: [], blocked: true } },
+        creative: { results: [{ text: "c", score: 0.7 }] },
+      }),
+      { ...request, banks: ["main", "dev", "creative"] },
+    );
+    expect(result).toEqual({
+      results: [
+        { text: "a", score: 0.9 },
+        { text: "c", score: 0.7 },
+      ],
+      partial: false,
+      failedBanks: [],
+      blockedBanks: ["dev"],
+    });
+  });
+
+  it("reports blocked banks apart from failed banks", async () => {
+    const result = await new RecallCoordinator().recall(
+      fakeClient({
+        main: { response: { results: [], blocked: true, partial: true, failed_banks: 1 } },
+        dev: { error: httpError(503) },
+      }),
+      { ...request, banks: ["main", "dev"] },
+    );
+    expect(result).toEqual({ results: [], partial: true, failedBanks: ["dev"], blockedBanks: ["main"] });
+  });
+
+  it.each(["true", 1, 0, null, false, {}, [true]])("ignores a blocked value of the wrong type: %j", async (blocked) => {
+    const result = await new RecallCoordinator().recall(
+      fakeClient({ main: { response: { results: [{ text: "kept" }], blocked } } }),
+      { ...request, banks: ["main"] },
+    );
+    expect(result).toEqual({ results: [{ text: "kept" }], partial: false, failedBanks: [], blockedBanks: [] });
+  });
+
+  it("maps a 502 unsafe-response rejection to a blocked bank and a plain 502 to a failed bank", async () => {
+    const result = await new RecallCoordinator().recall(
+      fakeClient({
+        main: { results: [{ text: "answer" }] },
+        dev: { error: new RouterRequestError(502, 0, UNSAFE_RESPONSE_CODE) },
+        creative: { error: new RouterRequestError(502) },
+      }),
+      { ...request, banks: ["main", "dev", "creative"], operation: "reflect" },
+    );
+    expect(result).toEqual({
+      results: [{ text: "answer" }],
+      partial: true,
+      failedBanks: ["creative"],
+      blockedBanks: ["dev"],
+    });
+  });
+
+  it("names the operation and the banks in the notice", () => {
+    expect(withheldNotice("recall", ["dev"])).toBe(
+      "Memory from bank dev was withheld by the router's content policy. This is not an empty result.",
+    );
+    expect(withheldNotice("recall", ["dev", "main"])).toBe(
+      "Memory from banks dev, main was withheld by the router's content policy. This is not an empty result.",
+    );
+    expect(withheldNotice("reflect", ["dev"])).toBe(
+      "Reflect answer from bank dev was withheld by the router's content policy. This is not an empty answer.",
+    );
+  });
+});

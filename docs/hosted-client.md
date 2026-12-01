@@ -66,6 +66,11 @@ Caller cancellation preserves the signal's reason before headers and during body
 
 After you resolve access, construct a new instance with a newly issued credential. Other failures produce `RouterRequestError` with status and a bounded retry delay. GET 404 becomes a sanitized 404 error. The transport tries to cancel discarded response bodies without replacing the original failure.
 
+Memory Router can block a response because of its content policy.
+A blocked `recall` resolves with an empty `results` list and `blocked: true`. Only the boolean `true` from the router sets this field.
+A blocked `reflect` rejects with `RouterRequestError`, status 502 and `code` `hindsight_unsafe_response`.
+The error does not contain the router message. No other error code is available to the caller.
+
 No retries are automatic.
 
 The route review used `memory_router/request_dispatch.py`, `memory_router/facade_routes.py` and `openapi/openclaw.json` in `mickey-kras/hindsight-memory-router` at commit `e17a881184c89a4ed0030921ba5650d88fcd10a3`. Contract tests use synthetic fetch responses and independent synthetic deployments. They do not prove live router or upstream integration coverage.

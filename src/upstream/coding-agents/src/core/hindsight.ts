@@ -1,7 +1,7 @@
 import { AccessDeniedError, visibleBanks } from "@memory-router/shared/bank-access";
 import { harnessTransport } from "@memory-router/coding-agents/runtime";
 import { readAcrossBanks } from "@memory-router/shared/read-execution";
-import { RecallAuthorizationError } from "@memory-router/shared/recall-coordinator";
+import { RecallAuthorizationError, withheldNotice } from "@memory-router/shared/recall-coordinator";
 import { RouterRequestError, boundedRetryAfterMs, type RouterTransport } from "@memory-router/shared/router-transport";
 /**
  * Harness-agnostic Hindsight HTTP client (raw fetch, no SDK dep).
@@ -25,6 +25,7 @@ import {
   type RetainExtractionMode,
 } from "./missions";
 import { version as PKG_VERSION } from "../../package.json";
+import { diag } from "./diag";
 import { pool, semverGte, sleep } from "./util";
 import type { RetainStamp } from "./retain-stamp";
 
@@ -326,6 +327,15 @@ function shapePage(page: unknown): unknown {
   };
 }
 
+/** Router deviation: the router's content policy withheld the reflect answer and no other bank
+ *  answered. The message names the banks and never carries answer content. */
+export class ReflectWithheldError extends ReflectError {
+  constructor(message: string) {
+    super(message, 502, false);
+    this.name = "ReflectWithheldError";
+  }
+}
+
 export class HindsightClient {
   private readonly transport: RouterTransport;
   private readonly routerHarness: string | undefined;
@@ -388,7 +398,9 @@ export class HindsightClient {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       const result = await readAcrossBanks(this.transport, "recall", body, { timeoutMs, maxTokens: 4096, signal: init.signal ?? undefined });
       if (result.partial) this.log("partial memory read: assigned bank unavailable");
-      return Response.json({ results: result.results });
+      // Router deviation: name the banks whose recall the router's content policy withheld.
+      if (result.blockedBanks.length) this.recordWithheld("recall", result.blockedBanks.length);
+      return Response.json({ results: result.results, ...(result.blockedBanks.length ? { blocked_banks: result.blockedBanks } : {}) });
     }
     return this.transport.request(url, init);
   }
@@ -725,11 +737,22 @@ export class HindsightClient {
         if (error instanceof RecallAuthorizationError) throw new ReflectError(error.message, 403, false, { cause: error });
         throw error;
       });
+    // Router deviation: a 502 hindsight_unsafe_response means that the router withheld the answer.
+    // With no answer from another bank, fail with a message that says so. Otherwise add the notice.
+    const withheld = result.blockedBanks.length ? withheldNotice("reflect", result.blockedBanks) : "";
+    if (withheld) this.recordWithheld("reflect", result.blockedBanks.length);
+    if (withheld && result.results.length === 0) throw new ReflectWithheldError(withheld);
     if (result.failedBanks.length === this.visibleBanks().length) {
       throw new ReflectError("reflection unavailable for all assigned banks", 503, false);
     }
     if (result.partial) this.log("partial memory read: assigned bank unavailable");
-    return result.results.map(item => item.text ?? item.content ?? "").join("\n\n");
+    return [...result.results.map(item => item.text ?? item.content ?? ""), withheld].filter(Boolean).join("\n\n");
+  }
+
+  /** Diagnostics record the operation and the number of banks only: no bank names and no content. */
+  private recordWithheld(operation: "recall" | "reflect", count: number): void {
+    this.log("memory withheld by the router content policy");
+    diag(this.routerHarness ?? "unknown", `${operation}_withheld`, { count });
   }
 
   /**
@@ -753,8 +776,10 @@ export class HindsightClient {
       opts.timeoutMs
     );
     if (r.status === 404) return [];
-    const j = (await r.json()) as { results?: { text?: string }[] };
-    return (j.results ?? []).map((x) => (x.text ?? "").trim()).filter(Boolean);
+    const j = (await r.json()) as { results?: { text?: string }[]; blocked_banks?: string[] };
+    const texts = (j.results ?? []).map((x) => (x.text ?? "").trim()).filter(Boolean);
+    // Router deviation: the notice is the last entry, so the caller never reads a withheld recall as empty.
+    return j.blocked_banks?.length ? [...texts, withheldNotice("recall", j.blocked_banks)] : texts;
   }
 
   /**

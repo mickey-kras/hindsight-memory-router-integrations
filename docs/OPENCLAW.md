@@ -77,6 +77,17 @@ Replay runs at service startup and every `retainQueueFlushIntervalMs` (default 3
 Each recall, retain and knowledge-tool invocation logs one single-line JSON record through the host logger at `info` level.
 The record contains `at`, `principal`, `op`, `bankId` and `outcome`. On failure, it includes a bounded `errorClass`. The logger never records memory content, transcripts or page titles.
 
+Memory Router can block a recall response because of its content policy.
+For the blocked banks, the plugin logs a `failure` record with `errorClass` `content_blocked`. The `success` record contains only the other banks.
+The plugin also logs the warning `recall withheld by the router content policy: banks: <banks>`.
+The injected context and the result of `agent_knowledge_recall` contain this notice.
+
+```text
+Memory from bank <bank> was withheld by the router's content policy. This is not an empty result.
+```
+
+The notice gives bank names only. The plugin discards the content of a blocked response.
+
 Package versions vary by release. [Instructions for releases](RELEASING.md) describe source builds, SHA-256 pins and Nix hashes.
 
 Durable retain queues need Linux with enforced POSIX file permissions. This user must own queue directories. Their parent directories must belong to root or this user. Other users must not have write access to the parent directories, except sticky directories such as `/tmp`.

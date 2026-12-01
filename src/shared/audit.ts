@@ -2,7 +2,7 @@ import { AccessDeniedError } from "./bank-access.js";
 import { CredentialResolutionError, UnknownPrincipalError } from "./principal-credential-resolver.js";
 import { RecallAuthorizationError } from "./recall-coordinator.js";
 import { RetainAuthorizationError } from "./retain-coordinator.js";
-import { RouterRequestError } from "./router-transport.js";
+import { isUnsafeResponseError, RouterRequestError } from "./router-transport.js";
 
 export interface MemoryOperationAudit {
   principal: string;
@@ -11,6 +11,9 @@ export interface MemoryOperationAudit {
   bankId?: string;
   errorClass?: string;
 }
+
+/** The router withheld a response under its content policy. The event never contains content. */
+export const CONTENT_BLOCKED_ERROR_CLASS = "content_blocked";
 
 export type MemoryAuditLogger = (event: MemoryOperationAudit) => void;
 
@@ -32,6 +35,9 @@ export function memoryOperationErrorClass(error: unknown): string {
     error instanceof RetainAuthorizationError
   ) {
     return "access_denied";
+  }
+  if (isUnsafeResponseError(error)) {
+    return CONTENT_BLOCKED_ERROR_CLASS;
   }
   if (error instanceof RouterRequestError) {
     return "router_request_failed";

@@ -116,7 +116,12 @@ describe("response body network failures", () => {
         query: "q",
         timeoutMs: 1000,
       });
-      expect(result).toEqual({ results: [{ text: "healthy memory" }], partial: true, failedBanks: ["main"] });
+      expect(result).toEqual({
+        results: [{ text: "healthy memory" }],
+        partial: true,
+        failedBanks: ["main"],
+        blockedBanks: [],
+      });
     } finally {
       await http.close();
     }
