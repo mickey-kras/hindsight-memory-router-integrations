@@ -50,7 +50,7 @@
   "src/core/private-state.ts": "0c36fc2d7e3d48d3fafdeda6be29986fe9454dba93347e9ba2df4f60a4212922",
   "src/core/retain-cursor.ts": "9425aeadd3b6c237a3bbfc9df9483efd70ec815f467c58456dd3f6e468e102fc",
   "src/core/retain-hook.ts": "8d248ef4f111cf88d94ed57683c12da1678db5b98ee996528958f7af7ced3e7b",
-  "src/core/retain-notice.ts": "46c21097223ad9a91dab4671eb124c4e5c43ad2e70a7577d73990e127e41c5f6",
+  "src/core/retain-notice.ts": "d4dcb008f0894c8dd17d76fac05f5eeeb603b4e3ae9ba5e08c3b15bae9613047",
   "src/core/router-client.test.ts": "715d063fc15a7d06faa09ca7a4617c3add6713528888928959b04949ea18b7b7",
   "src/core/router-survey.test.ts": "8b1519c9f6fc489566633e88d45f7d803d5826c2bad5d806c00277f24834f4c0",
   "src/core/runtime-lifecycle.test.ts": "7158ad80a515d5188580d62489cbd7c594eeb12d2cc8f8ea798390a9f8659bf8",

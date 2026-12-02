@@ -14,12 +14,17 @@ export function retainFailureMessage(error: unknown): string {
 export async function shouldShowRetainNotice(harness: string, key: string, failed: boolean): Promise<boolean> {
   const file = sessionStateFile(harness, key, ".retain-notice");
   try {
-    const { tryLock } = await import("fs-native-extensions");
+    // The native lock is staged only with the keychain. Without it, count unlocked: a race
+    // between concurrent Stops can only delay or repeat this optional notice.
+    const tryLock = await import("fs-native-extensions").then(
+      (native) => native.tryLock,
+      () => undefined,
+    );
     // A concurrent Stop may be recording its outcome. Bound the wait for this optional notice.
     const deadline = Date.now() + 50;
     do {
       const notice = withPrivateFile(file, constants.O_RDWR | (failed ? constants.O_CREAT : 0), (fd) => {
-        if (!tryLock(fd)) return undefined;
+        if (tryLock !== undefined && !tryLock(fd)) return undefined;
         const counter = Buffer.alloc(1);
         readSync(fd, counter, 0, counter.length, 0);
         const previous = counter[0];

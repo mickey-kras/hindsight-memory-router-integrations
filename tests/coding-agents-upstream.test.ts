@@ -848,7 +848,10 @@ function diagEvents(dir: string) {
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-it("reports repeated packaged Codex Stop write-back failures once per streak", () => {
+it.each([
+  ["with", true],
+  ["without", false],
+])("reports repeated packaged Codex Stop write-back failures once per streak %s the native lock", (_label, native) => {
   const dir = setup();
   const transcript = join(dir, "rollout.jsonl");
   const extendTranscript = (turns: number): void => {
@@ -868,7 +871,7 @@ it("reports repeated packaged Codex Stop write-back failures once per streak", (
   };
   execFileSync("tar", ["-xzf", codingAgentsPackage(), "-C", dir]);
   const installed = join(dir, "package");
-  stageNativeKeychain(packageRoot, installed);
+  if (native) stageNativeKeychain(packageRoot, installed);
   const entry = join(installed, "dist/codex-stop-hook.js");
   const launch = `
     globalThis.fetch = async (url) => {
