@@ -1,7 +1,7 @@
 import type { RouterClient } from "./authenticated-client-factory.js";
 import { formatRecallItem, type RecallItem, recallItemText } from "./recall-item.js";
 import { isAuthorizationError, isTransientRequestError } from "./request-error.js";
-import { routerHttpFailure, type RouterHttpFailure } from "./router-http-failure.js";
+import { type RouterHttpFailure, routerHttpFailure } from "./router-http-failure.js";
 import { BankScopeDeniedError, isUnsafeResponseError, RouterRequestError } from "./router-transport.js";
 
 export type { RecallItem } from "./recall-item.js";
@@ -140,6 +140,13 @@ function failureReason(error: unknown): ReadFailureReason {
   return "unavailable";
 }
 
+interface BankOutcomes {
+  failedBanks: string[];
+  failures: ReadFailure[];
+  blockedBanks: string[];
+  deniedBanks: string[];
+}
+
 // A bank-scoped denial skips only that bank. Any other authorization failure discards every result.
 // A response that the router blocked skips only that bank and is reported apart from failures.
 function mergeSettledResults(
@@ -148,48 +155,63 @@ function mergeSettledResults(
   operation: ReadOperation,
   notAsked: ReadonlySet<string>,
 ): { merged: BankItem[]; failedBanks: string[]; failures: ReadFailure[]; blockedBanks: string[] } {
-  const failedBanks: string[] = [];
-  const failures: ReadFailure[] = [];
-  const blockedBanks: string[] = [];
-  const deniedBanks: string[] = [];
+  const outcomes: BankOutcomes = { failedBanks: [], failures: [], blockedBanks: [], deniedBanks: [] };
   const representatives = new Map<string, BankItem>();
   settled.forEach((outcome, index) => {
     const bank = banks[index];
     if (outcome.status === "rejected") {
-      const failure = operation === "reflect" ? routerHttpFailure(outcome.reason) : undefined;
-      const details = failure ? { routerFailure: failure } : {};
-      if (outcome.reason instanceof BankScopeDeniedError) {
-        deniedBanks.push(bank);
-        failedBanks.push(bank);
-        failures.push({ bank, reason: "denied", ...details });
-        return;
-      }
-      if (isAuthorizationError(outcome.reason)) throw new RecallAuthorizationError(bank, operation, failure);
-      if (isUnsafeResponseError(outcome.reason)) {
-        blockedBanks.push(bank);
-        return;
-      }
-      if (!isTransientRequestError(outcome.reason)) throw outcome.reason;
-      failedBanks.push(bank);
-      failures.push({ bank, reason: notAsked.has(bank) ? "not asked" : failureReason(outcome.reason), ...details });
-      return;
-    }
-    if (outcome.value.blocked) {
-      blockedBanks.push(bank);
-      return;
-    }
-    for (const item of outcome.value.results) {
-      const key = recallItemText(item);
-      const candidate = { bank, item };
-      const previous = representatives.get(key);
-      if (!previous || compareBankItems(candidate, previous) < 0) {
-        representatives.set(key, candidate);
-      }
+      recordRejectedBank(outcome.reason, bank, operation, notAsked, outcomes);
+    } else if (outcome.value.blocked) {
+      outcomes.blockedBanks.push(bank);
+    } else {
+      keepRepresentatives(representatives, bank, outcome.value.results);
     }
   });
+  const { failedBanks, failures, blockedBanks, deniedBanks } = outcomes;
   if (deniedBanks.length === banks.length)
     throw new RecallAuthorizationError(deniedBanks[0], operation, failures[0]?.routerFailure);
   return { merged: [...representatives.values()], failedBanks, failures, blockedBanks };
+}
+
+// Records a bank that the read skips, or throws when its failure ends the read.
+function recordRejectedBank(
+  reason: unknown,
+  bank: string,
+  operation: ReadOperation,
+  notAsked: ReadonlySet<string>,
+  outcomes: BankOutcomes,
+): void {
+  const failure = operation === "reflect" ? routerHttpFailure(reason) : undefined;
+  const details = failure ? { routerFailure: failure } : {};
+  if (reason instanceof BankScopeDeniedError) {
+    outcomes.deniedBanks.push(bank);
+    outcomes.failedBanks.push(bank);
+    outcomes.failures.push({ bank, reason: "denied", ...details });
+    return;
+  }
+  if (isAuthorizationError(reason)) throw new RecallAuthorizationError(bank, operation, failure);
+  if (isUnsafeResponseError(reason)) {
+    outcomes.blockedBanks.push(bank);
+    return;
+  }
+  if (!isTransientRequestError(reason)) throw reason;
+  outcomes.failedBanks.push(bank);
+  outcomes.failures.push({ bank, reason: notAsked.has(bank) ? "not asked" : failureReason(reason), ...details });
+}
+
+function keepRepresentatives(
+  representatives: Map<string, BankItem>,
+  bank: string,
+  results: BankRecallResult["results"],
+): void {
+  for (const item of results) {
+    const key = recallItemText(item);
+    const candidate = { bank, item };
+    const previous = representatives.get(key);
+    if (!previous || compareBankItems(candidate, previous) < 0) {
+      representatives.set(key, candidate);
+    }
+  }
 }
 
 // A failure that mergeSettledResults skips lets the next bank answer. Any other failure ends the read.

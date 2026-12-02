@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { AccessDeniedError, type BankAccess, classifyOperation, requireBank, visibleBanks } from "./bank-access.js";
 import { TOKEN_FORMAT_PATTERN } from "./patterns.js";
 import {
-  safeRouterErrorCode,
-  UNSAFE_RESPONSE_CODE,
   type RouterErrorCode,
   type RouterHttpFailure,
+  safeRouterErrorCode,
+  UNSAFE_RESPONSE_CODE,
 } from "./router-http-failure.js";
 import { validateRouterUrl } from "./router-url.js";
 
@@ -184,6 +184,25 @@ function signalOnlyDispatcher(): unknown {
   );
 }
 
+async function httpFailure(
+  response: Response,
+  signal: AbortSignal | null | undefined,
+  onHttpFailure: ((error: RouterRequestError) => void) | undefined,
+): Promise<RouterRequestError> {
+  const { status } = response;
+  const retryAfterMs = status === 429 ? boundedRetryAfterMs(response.headers.get("retry-after")) : 0;
+  onHttpFailure?.(new RouterRequestError(status, retryAfterMs, undefined, { status }));
+  const errorCode = await readRouterErrorCode(response, signal);
+  const routerFailure: RouterHttpFailure = { status, ...(errorCode ? { errorCode } : {}) };
+  // Once 502 headers arrive, a deadline on the optional body only drops the code.
+  // An explicit caller cancellation still takes precedence on the unsafe-response path.
+  if (status === 502 && signal?.aborted) {
+    const reason: unknown = signal.reason;
+    if (!(reason instanceof DOMException) || reason.name !== "TimeoutError") signal.throwIfAborted();
+  }
+  return new RouterRequestError(status, retryAfterMs, errorCode, routerFailure);
+}
+
 export class RouterTransport {
   readonly baseUrl: string;
   readonly access: BankAccess;
@@ -277,33 +296,12 @@ export class RouterTransport {
     assertSafeRequest(url, init.body);
     const listing = assertAuthorizedUrl(url, method, this.baseUrl, this.access);
     const response = await this.send(url, init, token);
-    // Denials decide authorization immediately. Waiting on a diagnostic body can lose to a
-    // caller's deadline and turn a denial into a retryable timeout.
-    if (response.status === 403 && options.bankScopedForbidden) {
-      void response.body?.cancel().catch(() => undefined);
-      throw Object.assign(new BankScopeDeniedError(), { routerFailure: { status: response.status } });
-    }
     if (response.status === 401 || response.status === 403) {
-      const denial = response.status === 401 ? this.#unauthorizedError() : new AccessDeniedError();
-      this.#deniedToken = token;
-      this.#deniedError = Object.assign(denial, { routerFailure: { status: response.status } });
-      void response.body?.cancel().catch(() => undefined);
-      throw denial;
+      throw this.#denial(response, token, options.bankScopedForbidden);
     }
     // Never expose server error bodies, which may echo credentials or bank existence.
     if (!response.ok && (response.status !== 404 || method !== "GET")) {
-      const { status } = response;
-      const retryAfterMs = status === 429 ? boundedRetryAfterMs(response.headers.get("retry-after")) : 0;
-      options.onHttpFailure?.(new RouterRequestError(status, retryAfterMs, undefined, { status }));
-      const errorCode = await readRouterErrorCode(response, init.signal);
-      const routerFailure: RouterHttpFailure = { status, ...(errorCode ? { errorCode } : {}) };
-      // Once 502 headers arrive, a deadline on the optional body only drops the code.
-      // An explicit caller cancellation still takes precedence on the unsafe-response path.
-      if (status === 502 && init.signal?.aborted) {
-        const reason: unknown = init.signal.reason;
-        if (!(reason instanceof DOMException) || reason.name !== "TimeoutError") init.signal.throwIfAborted();
-      }
-      throw new RouterRequestError(status, retryAfterMs, errorCode, routerFailure);
+      throw await httpFailure(response, init.signal, options.onHttpFailure);
     }
     if (listing && response.ok) {
       return filterVisibleBanks(response, this.access);
@@ -313,6 +311,20 @@ export class RouterTransport {
       return new Response(null, { status: 404 });
     }
     return response;
+  }
+
+  // Denials decide authorization immediately. Waiting on a diagnostic body can lose to a
+  // caller's deadline and turn a denial into a retryable timeout.
+  #denial(response: Response, token: string, bankScopedForbidden: boolean | undefined): Error {
+    response.body?.cancel().catch(() => undefined);
+    const routerFailure = { status: response.status };
+    if (response.status === 403 && bankScopedForbidden) {
+      return Object.assign(new BankScopeDeniedError(), { routerFailure });
+    }
+    const denial = response.status === 401 ? this.#unauthorizedError() : new AccessDeniedError();
+    this.#deniedToken = token;
+    this.#deniedError = Object.assign(denial, { routerFailure });
+    return denial;
   }
 
   private async send(url: string, init: RequestInit, token: string): Promise<Response> {
