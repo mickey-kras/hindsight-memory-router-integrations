@@ -337,15 +337,8 @@ export async function buildHookOutput(args: {
           : resolveInjection(undefined, reflectAttempts);
       reflectFailed = true;
       if (e instanceof ReflectWithheldError) withheld = e.message;
-      log.warn(harness, "reflect failed — session runs without memory", {
-        error: e,
-      });
-      diag(harness, "reflect_failed", {
-        ms: Date.now() - t0,
-        timeoutMs,
-        status: e instanceof ReflectError ? e.status : undefined,
-        error: e,
-      });
+      log.warn(harness, "reflect failed — session runs without memory", { error: e });
+      diag(harness, "reflect_failed", { ms: Date.now() - t0, timeoutMs, error: e });
       if (e instanceof ReflectError && e.fallbackEligible) {
         fallback = await reflectFallback(harness, prompt, client, cfg.injectTimeoutMs);
         // The fallback body is cached exactly like a reflect answer: injected once, not retried.
@@ -364,7 +357,7 @@ export async function buildHookOutput(args: {
       pages = parsePageList(await client.listPages());
       diag(harness, "pages_ok", { ms: Date.now() - t0, count: pages.length });
     } catch (e) {
-      if (e instanceof AccessDeniedError) throw e;
+      if (client.knowledgePagesSupported !== false) log.warn(harness, "knowledge pages failed", { error: e });
       diag(
         harness,
         client.knowledgePagesSupported === false ? "knowledge_pages_unavailable" : "pages_failed",
@@ -373,6 +366,7 @@ export async function buildHookOutput(args: {
           error: e,
         }
       );
+      if (e instanceof AccessDeniedError) throw e;
     }
   }
 

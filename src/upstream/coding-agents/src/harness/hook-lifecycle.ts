@@ -297,6 +297,7 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
     retain: {
       hostTimeoutSec: 60,
       harness: "claude-code",
+      emitNotice: (systemMessage) => ({ systemMessage }),
       accept: notGrokHosted,
       parse: (ev) => ({
         sessionId: ev.session_id as string | undefined,
@@ -317,6 +318,7 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
     retain: {
       hostTimeoutSec: 60,
       harness: "codex",
+      emitNotice: (systemMessage) => ({ systemMessage }),
       parse: (ev) => ({
         sessionId: ev.session_id as string | undefined,
         transcriptPath: ev.transcript_path as string | undefined,

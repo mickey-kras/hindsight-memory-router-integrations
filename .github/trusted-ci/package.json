@@ -4,5 +4,8 @@
   "version": "1.0.0",
   "dependencies": {
     "aislop": "0.18.1"
+  },
+  "overrides": {
+    "tar": "8.0.5"
   }
 }

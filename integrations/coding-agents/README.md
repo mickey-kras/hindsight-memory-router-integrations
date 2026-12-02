@@ -113,6 +113,12 @@ During migration, remove them. Adjust the retrieval settings in normal coding-ag
 Coding agents have no OpenClaw-style durable outage queue or replay timer. Ingestion uses the upstream retry and cursor mechanisms.
 Managed `queueMaxAgeMs` accepts `-1` or a positive integer. Unlike OpenClaw, it rejects `0`.
 
+The `retain_failed`, `reflect_failed`, and `pages_failed` diagnostics include the HTTP status and a known router error code when available.
+For `401` and `403`, the client records the status from the HTTP headers.
+The logs omit the error body and message.
+After two consecutive write-back failures, the `Stop` hook emits a notice with the router code or a fixed error class.
+A successful write-back resets the failure count.
+
 `pageRefreshEveryTurns` and `HINDSIGHT_PAGE_REFRESH_EVERY_TURNS` do not reduce hook page-list reads.
 Session caches omit page lists that contain memory. Each prompt hook fetches newly authorized pages.
 

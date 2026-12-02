@@ -318,7 +318,7 @@ describe("bank isolation", () => {
   });
 });
 
-describe("router unsafe-response code", () => {
+describe("router response error codes", () => {
   const SECRET = "blocked secret content";
   const unsafe = (status = 502, body: unknown = { error: "hindsight_unsafe_response", message: SECRET }) =>
     new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
@@ -334,7 +334,24 @@ describe("router unsafe-response code", () => {
   });
 
   it.each([
-    ["another code", unsafe(502, { error: "hindsight_http_error", message: SECRET })],
+    [413, "recall_query_too_large"],
+    [413, "recall_max_tokens_exceeded"],
+    [422, "suspicious_content"],
+    [404, "unknown_writer"],
+  ])("preserves the safe router response code %s %s", async (status, errorCode) => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ error: errorCode, message: SECRET }, { status }));
+    const { client } = transport(send);
+    const failure = await client
+      .request(client.bankUrl("A", "/reflect"), { method: "POST", body: "{}" })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ statusCode: status, code: errorCode, routerFailure: { status, errorCode } });
+    expect(JSON.stringify(failure)).not.toContain(SECRET);
+  });
+
+  it.each([
+    ["an unknown identifier", unsafe(502, { error: "private_customer_identifier", message: SECRET })],
     ["a code of the wrong type", unsafe(502, { error: ["hindsight_unsafe_response"] })],
     ["a body that is not JSON", unsafe(502, "hindsight_unsafe_response")],
     ["a body that is not an object", unsafe(502, '"hindsight_unsafe_response"')],
@@ -466,7 +483,11 @@ describe("multi-bank read execution", () => {
         }),
     );
     const { client } = transport(send);
-    expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 20, maxTokens: 100 })).toEqual({
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    const result = await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 20, maxTokens: 100 }).finally(
+      () => clock.mockRestore(),
+    );
+    expect(result).toEqual({
       results: [],
       partial: true,
       failedBanks: ["A", "B", "C"],
@@ -508,21 +529,22 @@ describe("multi-bank read execution", () => {
     expect(client.hasCredentials()).toBe(false);
   });
   // A principal may hold memory.recall without memory.reflect on an additional read bank.
-  it("skips read banks that deny reflect and keeps the credential usable", async () => {
+  it("skips read banks with stalled reflect denial bodies and keeps the credential usable", async () => {
+    const body = new ReadableStream<Uint8Array>();
     const send = vi.fn<typeof fetch>(async (input) => {
       const target = String(input);
       if (target.endsWith("/memories/recall")) return Response.json({ results: [] });
       if (target.includes("/banks/A/")) return Response.json({ text: "" });
       return target.includes("/banks/C/")
         ? Response.json({ text: "read bank memory" })
-        : new Response("denied", { status: 403 });
+        : new Response(body, { status: 403, headers: { "content-type": "application/json" } });
     });
     const { client } = transport(send);
     expect(await readAcrossBanks(client, "reflect", { query: "q" }, { timeoutMs: 100, maxTokens: 100 })).toEqual({
       results: [{ text: "read bank memory" }],
       partial: true,
       failedBanks: ["B"],
-      failures: [{ bank: "B", reason: "denied" }],
+      failures: [{ bank: "B", reason: "denied", routerFailure: { status: 403 } }],
       blockedBanks: [],
     });
     expect(client.hasCredentials()).toBe(true);

@@ -1,17 +1,23 @@
 import { createHash } from "node:crypto";
 import { AccessDeniedError, type BankAccess, classifyOperation, requireBank, visibleBanks } from "./bank-access.js";
 import { TOKEN_FORMAT_PATTERN } from "./patterns.js";
+import {
+  safeRouterErrorCode,
+  UNSAFE_RESPONSE_CODE,
+  type RouterErrorCode,
+  type RouterHttpFailure,
+} from "./router-http-failure.js";
 import { validateRouterUrl } from "./router-url.js";
 
-/** The router error code for a provider response that its content policy blocked. */
-export const UNSAFE_RESPONSE_CODE = "hindsight_unsafe_response";
+export { UNSAFE_RESPONSE_CODE } from "./router-http-failure.js";
 
 export class RouterRequestError extends Error {
   constructor(
     readonly statusCode: number,
     readonly retryAfterMs = 0,
     /** Set only for a known router error code. The message and other body fields stay hidden. */
-    readonly code?: typeof UNSAFE_RESPONSE_CODE,
+    readonly code?: RouterErrorCode,
+    readonly routerFailure?: RouterHttpFailure,
   ) {
     super(`memory request failed (${statusCode})`);
     this.name = "RouterRequestError";
@@ -26,15 +32,22 @@ const MAX_ERROR_CODE_BYTES = 1024;
 const ERROR_CODE_READ_MS = 2000;
 
 /**
- * Reads a bounded 502 body and returns only the fixed unsafe-response code.
+ * Reads a bounded error body and returns only an allowlisted code.
  * All other body content is discarded, so error text never reaches a caller or a log.
- * A slow, oversized or malformed body gives no code. The caller then reports a plain 502.
+ * A slow, oversized or malformed body gives no code. The caller still reports the HTTP status.
  */
-async function unsafeResponseCode(
+async function readRouterErrorCode(
   response: Response,
   signal: AbortSignal | null | undefined,
-): Promise<typeof UNSAFE_RESPONSE_CODE | undefined> {
-  if (response.status !== 502 || !response.body) return undefined;
+): Promise<RouterErrorCode | undefined> {
+  if (!response.body) return undefined;
+  const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  // Non-JSON gateways may stream indefinitely. The legacy 502 safety-code path also accepts
+  // unlabelled JSON, so keep probing those bodies within the original deadline.
+  if (response.status !== 502 && mediaType !== "application/json") {
+    void response.body.cancel().catch(() => undefined);
+    return undefined;
+  }
   const reader = response.body.getReader();
   const deadline = AbortSignal.timeout(ERROR_CODE_READ_MS);
   const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -56,12 +69,13 @@ async function unsafeResponseCode(
     }
     const data: unknown = JSON.parse(text + decoder.decode());
     const code = data !== null && typeof data === "object" && "error" in data ? data.error : undefined;
-    return code === UNSAFE_RESPONSE_CODE ? UNSAFE_RESPONSE_CODE : undefined;
+    return code === UNSAFE_RESPONSE_CODE && response.status !== 502 ? undefined : safeRouterErrorCode(code);
   } catch {
     return undefined;
   } finally {
     // Observe cleanup failures without waiting for an underlying source to finish.
     void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
 }
 
@@ -254,7 +268,7 @@ export class RouterTransport {
   async request(
     url: string,
     init: RequestInit = {},
-    options: { bankScopedForbidden?: boolean } = {},
+    options: { bankScopedForbidden?: boolean; onHttpFailure?: (error: RouterRequestError) => void } = {},
   ): Promise<Response> {
     // Only human sessions renew; application requests keep their synchronous start.
     const token = this.credential(this.#prepare ? await untilAborted(this.#prepare(), init.signal) : undefined);
@@ -263,28 +277,33 @@ export class RouterTransport {
     assertSafeRequest(url, init.body);
     const listing = assertAuthorizedUrl(url, method, this.baseUrl, this.access);
     const response = await this.send(url, init, token);
+    // Denials decide authorization immediately. Waiting on a diagnostic body can lose to a
+    // caller's deadline and turn a denial into a retryable timeout.
     if (response.status === 403 && options.bankScopedForbidden) {
-      response.body?.cancel().catch(() => undefined);
-      throw new BankScopeDeniedError();
+      void response.body?.cancel().catch(() => undefined);
+      throw Object.assign(new BankScopeDeniedError(), { routerFailure: { status: response.status } });
     }
     if (response.status === 401 || response.status === 403) {
-      const error = response.status === 401 ? this.#unauthorizedError() : new AccessDeniedError();
+      const denial = response.status === 401 ? this.#unauthorizedError() : new AccessDeniedError();
       this.#deniedToken = token;
-      this.#deniedError = error;
-      // Observe cleanup failures without waiting for an underlying source to finish.
-      response.body?.cancel().catch(() => undefined);
-      throw error;
+      this.#deniedError = Object.assign(denial, { routerFailure: { status: response.status } });
+      void response.body?.cancel().catch(() => undefined);
+      throw denial;
     }
     // Never expose server error bodies, which may echo credentials or bank existence.
     if (!response.ok && (response.status !== 404 || method !== "GET")) {
-      const code = await unsafeResponseCode(response, init.signal);
-      init.signal?.throwIfAborted();
-      if (response.status !== 502) response.body?.cancel().catch(() => undefined);
-      throw new RouterRequestError(
-        response.status,
-        response.status === 429 ? boundedRetryAfterMs(response.headers.get("retry-after")) : 0,
-        code,
-      );
+      const { status } = response;
+      const retryAfterMs = status === 429 ? boundedRetryAfterMs(response.headers.get("retry-after")) : 0;
+      options.onHttpFailure?.(new RouterRequestError(status, retryAfterMs, undefined, { status }));
+      const errorCode = await readRouterErrorCode(response, init.signal);
+      const routerFailure: RouterHttpFailure = { status, ...(errorCode ? { errorCode } : {}) };
+      // Once 502 headers arrive, a deadline on the optional body only drops the code.
+      // An explicit caller cancellation still takes precedence on the unsafe-response path.
+      if (status === 502 && init.signal?.aborted) {
+        const reason: unknown = init.signal.reason;
+        if (!(reason instanceof DOMException) || reason.name !== "TimeoutError") init.signal.throwIfAborted();
+      }
+      throw new RouterRequestError(status, retryAfterMs, errorCode, routerFailure);
     }
     if (listing && response.ok) {
       return filterVisibleBanks(response, this.access);

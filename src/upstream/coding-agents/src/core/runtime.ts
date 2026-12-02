@@ -29,6 +29,7 @@ import { buildKnowledgeTools, type ToolSpec } from "./knowledge-tools";
 import { buildPageTrigger } from "./missions";
 import { retainLiveSession, type TransportTurn } from "./chat";
 import { memoryCursorStore } from "./retain-cursor";
+import { retainFailureMessage, RETAIN_NOTICE_THRESHOLD } from "./retain-notice";
 import { memoryUsageCursorStore, recordUsage } from "./usage";
 import { buildRetainStamp } from "./retain-stamp";
 import { buildSessionStartContext } from "./session-start";
@@ -44,6 +45,7 @@ export const MAX_RUNTIME_SESSIONS = 256;
 interface RuntimeSession {
   startTs: string;
   retainedTurns: number;
+  retainFailures?: number;
   active: boolean;
   busy: number;
   generation: number;
@@ -89,7 +91,7 @@ export class RuntimeCore {
     this.notify = notify;
   }
 
-  private dispatchNotice(kind: "session" | "reflection", title: string, message: string): void {
+  private dispatchNotice(kind: "session" | "reflection" | "write-back", title: string, message: string): void {
     if (!this.notify) {
       log.info(this.harness, `${kind} notice not dispatched: host notifier unavailable`);
       return;
@@ -486,6 +488,7 @@ export class RuntimeCore {
         })
       )
       .then(() => {
+        state.retainFailures = 0;
         diag(this.harness, "retain_ok", {
           ms: Date.now() - t0,
           turns: turns.length,
@@ -496,12 +499,19 @@ export class RuntimeCore {
       .catch((e) => {
         // A failed idle write must be retryable even when the host's transcript has not grown.
         state.retainedTurns = 0;
+        log.warn(this.harness, "session write-back failed", { error: e });
         diag(this.harness, "retain_failed", {
           ms: Date.now() - t0,
           error: e,
           session: sessionId,
           trigger,
         });
+        if ((state.retainFailures ?? 0) < RETAIN_NOTICE_THRESHOLD) {
+          state.retainFailures = (state.retainFailures ?? 0) + 1;
+          if (state.retainFailures === RETAIN_NOTICE_THRESHOLD) {
+            this.dispatchNotice("write-back", toolBrand(this.cfg.toolPrefix).displayName, retainFailureMessage(e));
+          }
+        }
       });
     this.inFlight.add(write);
     void write.finally(() => {

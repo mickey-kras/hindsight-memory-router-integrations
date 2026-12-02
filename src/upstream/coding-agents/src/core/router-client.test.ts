@@ -322,7 +322,7 @@ it("initializes a cold Node dispatcher on its first guarded request without repl
   const directory = mkdtempSync(join(tmpdir(), "router-cold-dispatcher-"));
   try {
     writeFileSync(join(directory, "package.json"), '{"type":"module"}');
-    for (const file of ["router-transport", "bank-access", "patterns", "router-url"]) {
+    for (const file of ["router-transport", "router-http-failure", "bank-access", "patterns", "router-url"]) {
       const source = readFileSync(new URL(`../../../../shared/${file}.ts`, import.meta.url), "utf8");
       writeFileSync(
         join(directory, `${file}.js`),

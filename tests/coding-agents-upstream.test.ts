@@ -10,6 +10,7 @@ import { applyBankConfig, loadConfig, resolveConfig } from "../src/upstream/codi
 import { HindsightClient, RateLimitedError } from "../src/upstream/coding-agents/src/core/hindsight";
 import { buildHookOutput } from "../src/upstream/coding-agents/src/core/hook";
 import { buildKnowledgeTools } from "../src/upstream/coding-agents/src/core/knowledge-tools";
+import { buildRetain } from "../src/upstream/coding-agents/src/core/retain-hook";
 import { readSessionCache, writeSessionCache } from "../src/upstream/coding-agents/src/core/session-cache";
 import { buildSessionStartContext } from "../src/upstream/coding-agents/src/core/session-start";
 import { run as install, parseJsonc } from "../src/upstream/coding-agents/src/installer";
@@ -847,6 +848,307 @@ function diagEvents(dir: string) {
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
+it.each([
+  ["with", true],
+  ["without", false],
+])("reports repeated packaged Codex Stop write-back failures once per streak %s the native lock", (_label, native) => {
+  const dir = setup();
+  const transcript = join(dir, "rollout.jsonl");
+  const extendTranscript = (turns: number): void => {
+    writeFileSync(
+      transcript,
+      Array.from({ length: turns }, (_value, index) =>
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: `private transcript turn ${index}` }],
+          },
+        }),
+      ).join("\n"),
+    );
+  };
+  execFileSync("tar", ["-xzf", codingAgentsPackage(), "-C", dir]);
+  const installed = join(dir, "package");
+  if (native) stageNativeKeychain(packageRoot, installed);
+  const entry = join(installed, "dist/codex-stop-hook.js");
+  const launch = `
+    globalThis.fetch = async (url) => {
+      const status = Number(process.env.TEST_WRITE_STATUS);
+      if (!String(url).endsWith('/memories') || status === 200) return Response.json({});
+      return Response.json({
+        error: process.env.TEST_WRITE_CODE,
+        message: 'SECRET_ERROR_BODY /private/path',
+      }, { status, headers: { 'retry-after': '60' } });
+    };
+    import(${JSON.stringify(entry)});
+  `;
+  const invoke = (status: number, code = "quarantine_writer_capacity_exceeded"): string => {
+    const result = spawnSync(process.execPath, ["--input-type=commonjs", "-e", launch], {
+      cwd: dir,
+      input: JSON.stringify({ cwd: dir, session_id: "diagnostics-session", transcript_path: transcript }),
+      env: {
+        ...process.env,
+        TMPDIR: dir,
+        HINDSIGHT_LOG_FILE: join(dir, "plugin.log"),
+        HINDSIGHT_DIAG_FILE: join(dir, "diag.jsonl"),
+        TEST_WRITE_STATUS: String(status),
+        TEST_WRITE_CODE: code,
+      },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    return result.stdout;
+  };
+
+  extendTranscript(1);
+  expect(invoke(507)).toBe("");
+  const warning = { systemMessage: "Memory write-back is failing (quarantine_writer_capacity_exceeded)." };
+  expect(JSON.parse(invoke(507))).toEqual(warning);
+  expect(invoke(507)).toBe("");
+  expect(invoke(200)).toBe("");
+  extendTranscript(2);
+  expect(invoke(507, "quarantine_bank_capacity_exceeded")).toBe("");
+  expect(JSON.parse(invoke(507, "quarantine_bank_capacity_exceeded"))).toEqual({
+    systemMessage: "Memory write-back is failing (quarantine_bank_capacity_exceeded).",
+  });
+
+  expect(invoke(200)).toBe("");
+  extendTranscript(3);
+  expect(invoke(429, "principal_rate_limited")).toBe("");
+  expect(JSON.parse(invoke(507, "private_customer_identifier"))).toEqual({
+    systemMessage: "Memory write-back is failing (operation_failed).",
+  });
+
+  expect(invoke(200)).toBe("");
+  extendTranscript(4);
+  expect(invoke(404, "not_found")).toBe("");
+  expect(JSON.parse(invoke(404, "not_found"))).toEqual({
+    systemMessage: "Memory write-back is failing (not_found).",
+  });
+
+  const diagnostics = diagEvents(dir);
+  expect(diagnostics.filter(({ event }) => event === "retain_ok")).toHaveLength(3);
+  const events = diagnostics.filter(({ event }) => event === "retain_failed");
+  expect(events).toHaveLength(9);
+  for (const event of events.slice(0, 3)) {
+    expect(event).toMatchObject({ status: 507, errorCode: "quarantine_writer_capacity_exceeded" });
+  }
+  for (const event of events.slice(3, 5)) {
+    expect(event).toMatchObject({ status: 507, errorCode: "quarantine_bank_capacity_exceeded" });
+  }
+  expect(events[5]).toMatchObject({ status: 429, errorCode: "principal_rate_limited" });
+  expect(events[6]).toMatchObject({ status: 507 });
+  expect(events[6]).not.toHaveProperty("errorCode");
+  for (const event of events.slice(7)) {
+    expect(event).toMatchObject({ status: 404, errorCode: "not_found" });
+  }
+  const log = readFileSync(join(dir, "plugin.log"), "utf8");
+  expect(log).toContain('"status":507');
+  expect(log).toContain('"errorCode":"quarantine_writer_capacity_exceeded"');
+  expect(log).toContain('"errorCode":"quarantine_bank_capacity_exceeded"');
+  expect(log).toContain('"status":404,"errorCode":"not_found"');
+  expect(JSON.stringify([events, log])).not.toMatch(
+    /SECRET_ERROR_BODY|private transcript|private_customer_identifier|\/private\/path/,
+  );
+});
+
+it.each(["principal_concurrency_unavailable", "private_customer_identifier"])(
+  "records reflection and page HTTP failures while retaining fallback (page code %s)",
+  async (pageCode) => {
+    const dir = setup();
+    vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+    vi.stubEnv("HINDSIGHT_LOG_FILE", join(dir, "plugin.log"));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const target = String(url);
+      if (target.endsWith("/reflect"))
+        return Response.json({ error: "hindsight_http_error", message: BLOCKED_SECRET }, { status: 502 });
+      if (target.endsWith("/pages/tree"))
+        return Response.json({ error: pageCode, message: BLOCKED_SECRET }, { status: 503 });
+      if (target.endsWith("/memories/recall")) return Response.json({ results: [{ text: "fallback memory" }] });
+      return Response.json({ items: [] });
+    });
+    const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+    const result = await buildHookOutput({
+      harness: "codex",
+      prompt: "query",
+      cfg: resolveConfig({ autoReflect: true }),
+      client,
+      cacheFile: join(dir, "cache.json"),
+    });
+    expect(result.context).toContain("fallback memory");
+    const events = diagEvents(dir);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "reflect_failed",
+        status: 502,
+        errorCode: "hindsight_http_error",
+      }),
+    );
+    const pages = events.find(({ event }) => event === "pages_failed");
+    expect(pages).toMatchObject({ status: 503 });
+    if (pageCode === "private_customer_identifier") expect(pages).not.toHaveProperty("errorCode");
+    else expect(pages).toHaveProperty("errorCode", pageCode);
+    const log = readFileSync(join(dir, "plugin.log"), "utf8");
+    expect(log).toContain('"status":502');
+    expect(log).toContain('"errorCode":"hindsight_http_error"');
+    expect(log).toContain('"status":503');
+    if (pageCode === "principal_concurrency_unavailable") expect(log).toContain(`"errorCode":"${pageCode}"`);
+    expect(JSON.stringify([events, log])).not.toMatch(/blocked secret content|private_customer_identifier/);
+  },
+);
+
+it.each(["retain", "pages"] as const)(
+  "keeps an observed 502 when the %s request times out reading its error body",
+  async (operation) => {
+    const dir = setup();
+    const logPath = join(dir, "plugin.log");
+    vi.stubEnv("TMPDIR", dir);
+    vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+    vi.stubEnv("HINDSIGHT_LOG_FILE", logPath);
+    vi.stubEnv("HINDSIGHT_USAGE_FILE", join(dir, "usage.jsonl"));
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms === 15_000 ? 80 : ms));
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    let attemptSignal: AbortSignal | null | undefined;
+    const endpoint = operation === "retain" ? "/memories" : "/pages/tree";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (!String(url).endsWith(endpoint)) return Response.json({});
+      attemptSignal = init?.signal;
+      return new Response(body, { status: 502, headers: { "content-type": "application/json" } });
+    });
+    const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+    if (operation === "retain") {
+      await buildRetain({
+        harness: "codex",
+        sessionId: "deadline-session",
+        transcriptPath: join(dir, "transcript.jsonl"),
+        readTranscript: () => [{ role: "user", content: "query" }],
+        client,
+      });
+    } else {
+      await buildHookOutput({
+        harness: "codex",
+        prompt: "query",
+        cfg: resolveConfig({ autoInject: "none" }),
+        client,
+        cacheFile: join(dir, "cache.json"),
+      });
+    }
+
+    expect(attemptSignal?.reason).toMatchObject({ name: "TimeoutError" });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    const failure = diagEvents(dir).find(({ event }) => event === `${operation}_failed`);
+    expect(failure).toMatchObject({ status: 502 });
+    expect(failure).not.toHaveProperty("errorCode");
+    expect(readFileSync(logPath, "utf8")).toContain('"status":502');
+  },
+  1000,
+);
+
+it.each([false, true])(
+  "keeps a reflect 422 when its diagnostic JSON body stalls (%s)",
+  async (stalled) => {
+    const dir = setup();
+    const logPath = join(dir, "plugin.log");
+    vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+    vi.stubEnv("HINDSIGHT_LOG_FILE", logPath);
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const send = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      if (!String(url).endsWith("/reflect")) return Response.json({ roots: [] });
+      return stalled
+        ? new Response(body, { status: 422, headers: { "content-type": "application/json" } })
+        : Response.json({ error: "suspicious_content", message: BLOCKED_SECRET }, { status: 422 });
+    });
+    const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+    await buildHookOutput({
+      harness: "codex",
+      prompt: "query",
+      cfg: resolveConfig({ autoReflect: true, reflectTimeoutMs: 80 }),
+      client,
+      cacheFile: join(dir, "cache.json"),
+    });
+
+    const failures = diagEvents(dir);
+    const failure = failures.find(({ event }) => event === "reflect_failed");
+    expect(failure).toMatchObject({ status: 422 });
+    expect(failures.some(({ event }) => String(event).startsWith("reflect_fallback_"))).toBe(false);
+    expect(send.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://router.test/v1/default/banks/A/reflect",
+      "https://router.test/v1/default/banks/A/pages/tree",
+    ]);
+    const log = readFileSync(logPath, "utf8");
+    expect(log).toContain('"status":422');
+    expect(JSON.stringify([failures, log])).not.toContain(BLOCKED_SECRET);
+    if (stalled) {
+      expect(failure).not.toHaveProperty("errorCode");
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(body.locked).toBe(false);
+    } else {
+      expect(failure).toHaveProperty("errorCode", "suspicious_content");
+    }
+  },
+  1000,
+);
+
+it("omits HTTP status when reflection fails without a response", async () => {
+  const dir = setup();
+  const logPath = join(dir, "plugin.log");
+  vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+  vi.stubEnv("HINDSIGHT_LOG_FILE", logPath);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (String(url).endsWith("/reflect")) throw new TypeError("fetch failed");
+    if (String(url).endsWith("/memories/recall")) return Response.json({ results: [{ text: "fallback memory" }] });
+    return Response.json({ roots: [] });
+  });
+  const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+  const output = await buildHookOutput({
+    harness: "codex",
+    prompt: "query",
+    cfg: resolveConfig({ autoReflect: true }),
+    client,
+    cacheFile: join(dir, "cache.json"),
+  });
+  expect(output.context).toContain("fallback memory");
+  const failure = diagEvents(dir).find(({ event }) => event === "reflect_failed");
+  expect(failure).toMatchObject({ timeoutMs: 20_000, errorClass: "operation_failed" });
+  expect(failure).not.toHaveProperty("status");
+  expect(failure).not.toHaveProperty("errorCode");
+  const warning = readFileSync(logPath, "utf8")
+    .split("\n")
+    .find((line) => line.includes("reflect failed"));
+  expect(warning).toContain('"errorClass":"operation_failed"');
+  expect(warning).not.toContain('"status"');
+});
+
+it("records a denied page response without relaxing authorization", async () => {
+  const dir = setup();
+  vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({ error: "unauthorized", message: BLOCKED_SECRET }, { status: 401 }),
+  );
+  const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
+  await expect(
+    buildHookOutput({
+      harness: "codex",
+      prompt: "query",
+      cfg: resolveConfig({ autoInject: "none" }),
+      client,
+      cacheFile: join(dir, "cache.json"),
+    }),
+  ).rejects.toThrow("memory access denied");
+  const failure = diagEvents(dir).find(({ event }) => event === "pages_failed");
+  expect(failure).toMatchObject({ status: 401 });
+  expect(failure).not.toHaveProperty("errorCode");
+  expect(() => client.assertAuthorized()).toThrow("memory access denied");
+});
+
 it("fails reflect with a clear message when the router withholds the answer of every bank", async () => {
   const dir = setup();
   vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
@@ -883,7 +1185,9 @@ it("fails reflect with a clear message when the router withholds the answer of e
   );
   const events = diagEvents(dir);
   expect(events).toContainEqual(expect.objectContaining({ event: "reflect_withheld", harness: "codex", count: 2 }));
-  expect(events).toContainEqual(expect.objectContaining({ event: "reflect_failed", status: 502 }));
+  expect(events).toContainEqual(
+    expect.objectContaining({ event: "reflect_failed", status: 502, errorCode: "hindsight_unsafe_response" }),
+  );
   expect(JSON.stringify([error, answer, result, events])).not.toContain(BLOCKED_SECRET);
   expect(JSON.stringify(events)).not.toMatch(/"(A|B)"|banks? [AB]/);
 });
@@ -960,22 +1264,32 @@ it("names each bank and its failure class when reflect fails for all banks", asy
     cacheFile: join(dir, "cache.json"),
   });
   const events = diagEvents(dir);
-  expect(events).toContainEqual(expect.objectContaining({ event: "reflect_failed", status: 503 }));
+  expect(events).toContainEqual(
+    expect.objectContaining({ event: "reflect_failed", status: 504, errorCode: "hindsight_timeout" }),
+  );
   expect(JSON.stringify(events)).not.toMatch(/"(A|B)"|banks? [AB]|[AB]: /);
   expect(JSON.stringify([answer, events])).not.toContain(BLOCKED_SECRET);
 });
 
-it("keeps a 401 reflect failure an authorization error without the per-bank list", async () => {
+it.each([401, 403])("classifies reflect denial from HTTP %s headers before a stalled JSON body", async (status) => {
   setup();
-  vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("denied", { status: 401 }));
+  const cancel = vi.fn(() => new Promise<void>(() => {}));
+  const body = new ReadableStream<Uint8Array>({ cancel });
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(body, { status, headers: { "content-type": "application/json" } }));
   const client = new HindsightClient({ routerHarness: "codex", apiUrl: "https://router.test", bank: "A" });
-  const error = await client.reflect("query", { timeoutMs: 100 }).catch((e: unknown) => e);
-  expect(error).toMatchObject({
+  await expect(client.reflect("query", { timeoutMs: 100 })).rejects.toMatchObject({
     name: "ReflectError",
     status: 403,
+    permanent: true,
     message: "reflect authorization denied for bank A",
+    routerFailure: { status },
   });
-  expect(String((error as Error).message)).not.toContain("unavailable");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(body.locked).toBe(false);
+  expect(() => client.assertAuthorized()).toThrow("memory access denied");
 });
 
 it("injects the withheld notice for a blocked recall and ignores a blocked value of the wrong type", async () => {

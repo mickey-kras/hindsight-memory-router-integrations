@@ -29,7 +29,10 @@ export async function readAcrossBanks(
                 : (options.signal ?? request?.signal),
             body: JSON.stringify({ ...body, max_tokens: request?.maxTokens }),
           },
-          { bankScopedForbidden: operation === "reflect" && bank !== writeBank },
+          {
+            bankScopedForbidden: operation === "reflect" && bank !== writeBank,
+            onHttpFailure: request?.onHttpFailure,
+          },
         );
         const data = (await response.json()) as {
           text?: string;

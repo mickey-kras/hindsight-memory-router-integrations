@@ -1,6 +1,6 @@
 import { AccessDeniedError } from "./bank-access.js";
 import type { PrincipalCredentials } from "./principal-credential-resolver.js";
-import { RouterTransport } from "./router-transport.js";
+import { type RouterRequestError, RouterTransport } from "./router-transport.js";
 
 export const AGENT_HEADER = "x-memory-router-agent";
 
@@ -32,6 +32,8 @@ export interface RouterClient {
       types?: string[];
       preferObservations?: boolean;
       signal?: AbortSignal;
+      /** Observe HTTP failure headers before the transport attempts to read the optional error code. */
+      onHttpFailure?: (error: RouterRequestError) => void;
     },
   ): Promise<{ results?: unknown[]; blocked?: unknown }>;
 }

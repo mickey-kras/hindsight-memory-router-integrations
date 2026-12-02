@@ -1,6 +1,6 @@
 {
   "name": "@mickey-kras/hindsight-memory-router-openclaw",
-  "version": "0.14.24",
+  "version": "0.14.25",
   "description": "Per-agent OpenClaw memory routing plugin for hindsight-memory-router (forks vectorize-io/hindsight OpenClaw integration v1.0.0)",
   "main": "dist/plugin.js",
   "types": "dist/plugin.d.ts",
@@ -80,6 +80,7 @@
     "@vectorize-io/hindsight-agent-sdk": {
       "@vectorize-io/hindsight-client": "1.1.0"
     },
-    "ip-address": ">=10.7.4 <11.0.0"
+    "ip-address": ">=10.7.4 <11.0.0",
+    "tar": "8.0.5"
   }
 }
