@@ -37,6 +37,10 @@ class AdmissionTests(unittest.TestCase):
         cls.directory.cleanup()
 
     def setUp(self):
+        # The live guard step always sets the repository identity.
+        environment = patch.dict('os.environ', {'OWNER': 'mickey-kras', 'REPO': 'hindsight-memory-router-integrations'})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.guard.failures.clear()
         self.guard.review_admitted = False
         self.guard.pr_context = {
@@ -330,6 +334,65 @@ class AdmissionTests(unittest.TestCase):
             with self.subTest(mutation=mutation), patch.object(self.guard, 'base_file', return_value=before):
                 self.guard.check_workflow(path, doc)
                 self.assertTrue(self.guard.failures)
+
+    def trusted_ref_errors(self, path, mutate, admitted=True, status='ahead'):
+        before = (ROOT / path).read_text()
+        doc = self.guard.load_yaml(before)
+        checkouts = [step for _, job in self.guard.iter_jobs(doc) for step in self.guard.iter_steps(job)
+                     if step.get('with', {}).get('path') == 'trusted']
+        self.assertTrue(checkouts)
+        for step in checkouts:
+            mutate(step['with'])
+        calls = []
+
+        def api(suffix, paginate=False):
+            calls.append(suffix)
+            if status is None:
+                raise subprocess.CalledProcessError(1, 'gh')
+            return {'status': status}
+
+        self.guard.failures.clear()
+        self.guard.review_admitted = admitted
+        with patch.object(self.guard, 'base_file', return_value=before), patch.object(
+            self.guard, 'api_json', side_effect=api
+        ):
+            self.guard.check_workflow(path, doc)
+        return '\n'.join(self.guard.failures), calls
+
+    def test_approval_admits_trusted_tooling_pin_to_a_commit_of_the_head(self):
+        def bump(options):
+            options['ref'] = 'c' * 40
+        for path in ('.github/workflows/trusted-ci.yml', '.github/workflows/trusted-codeql.yml',
+                     '.github/workflows/trusted-aislop.yml'):
+            with self.subTest(path=path):
+                errors, calls = self.trusted_ref_errors(path, bump)
+                self.assertEqual(errors, '')
+                self.assertIn(f"compare/{'c' * 40}...{'a' * 40}", calls)
+
+    def test_trusted_tooling_pin_needs_approval_and_a_commit_of_the_head(self):
+        path = '.github/workflows/trusted-ci.yml'
+
+        def bump(options):
+            options['ref'] = 'c' * 40
+        errors, _ = self.trusted_ref_errors(path, bump, admitted=False)
+        self.assertIn('reviewed workflow shape', errors)
+        for status in ('behind', 'diverged', None):
+            with self.subTest(status=status):
+                errors, _ = self.trusted_ref_errors(path, bump, status=status)
+                self.assertIn('must be a commit of the approved head', errors)
+
+    def test_approval_keeps_the_rest_of_the_trusted_tooling_checkout(self):
+        path = '.github/workflows/trusted-ci.yml'
+        mutations = {
+            'repository': lambda options: options.update(repository='attacker/tooling', ref='c' * 40),
+            'path': lambda options: options.update(path='tooling', ref='c' * 40),
+            'branch': lambda options: options.update(ref='main'),
+            'credentials': lambda options: options.update(ref='c' * 40, **{'persist-credentials': True}),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                errors, _ = self.trusted_ref_errors(path, mutate)
+                self.assertIn('must retain their commands and controls', errors)
 
     def test_npm_configuration_cannot_redirect_registry_even_with_approval(self):
         for path in ['.npmrc', '.github/.npmrc', '.github/scripts/.npmrc',
