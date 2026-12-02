@@ -927,9 +927,9 @@ jobs:
                       fail(f'{path}: missing source safety contract: {contract}')
           AUTOMATION_SHAPES = {
               '.github/workflows/docs-ste.yml': ('28c93b5213df65323768e136417909b78626406b480bb5dfca7d0fe4a1785f00',),
-              '.github/workflows/trusted-codeql.yml': ('b0fcfb71e3dcfe8efb5d3e235c2466090ee2ca5105d4af81a6f42772c7f5efb4',),
-              '.github/workflows/trusted-ci.yml': ('d301a1f6d105a580dcb0fbd7768c2bd7e3fe2294a10002a334320af50bb32c07',),
-              '.github/workflows/trusted-aislop.yml': ('626eb06d08252b3dcfbb28af25e4595b2c77d8ab0e3116ac7c014aad28d0cdda',),
+              '.github/workflows/trusted-codeql.yml': ('c7a5be798115be782ff964c3df6686fe7a0726ab08342c5bbd42bc1658424ce3',),
+              '.github/workflows/trusted-ci.yml': ('74959727e9ae08b7906885a6239388cde6ea70a9e3aa65cba8e2cc1ade8bd83b',),
+              '.github/workflows/trusted-aislop.yml': ('07f0ff349256ed86607fce7bc0f59ad46faa2eccf40f57d865325f9ecd23506c',),
               '.github/workflows/ci.yml': ('2bf0caf72e362f235237c0ae3a7eac4902d0aa663ac4abe441578ea01123f9cf',),
               '.github/workflows/main.yml': ('701904bb94178968b8e8e6b7324a0bc4eae0a7e57d3f8bf92fcf5775a895ba23',),
               '.github/workflows/release.yml': ('60a6c456de88aa5cf1e498440ef3af44a2f2bfa06f06404913d0451c95c8a064',),
@@ -1250,10 +1250,10 @@ jobs:
               '.github/trusted-ci/.semgrep.yml': 'd762890c82bb50694f8762c5abcd374d6f8671785a137d29db501f864675ff35',
               '.github/trusted-ci/safe-path.cjs': '8c15c73a8ab6af7d378d6f22be15b3f33e5f6dc120b81caabb61adbe4136b464',
               '.github/trusted-ci/identity.test.cjs': 'd5b743c3fd6581ba3595d533f220ec492e909f21d8415fe7bf835c9c7b682c4f',
-              '.github/trusted-ci/package.json': '5db62573f0f82ee1e6774ffb51be79db2bd0aa995ace952313ac0ea47526e50e',
+              '.github/trusted-ci/package.json': 'ed691e0ba73733bbfd2f625e67bf48ab1c1b8dcc6a6b54f385abc3ea9e3e0bba',
               '.github/trusted-ci/biome-config.json': '6f98e6f6827ef4af012c5cb5b6a4e276623d9c4183c5b614b897348aedbc8364',
               '.github/trusted-ci/dependency-review-config.yml': 'f92f128addcb10acd3d874579771b0d44675a3db4809d5c274211c4f0bb9374f',
-              '.github/trusted-ci/workflows.test.cjs': '1bf4e587cf5adb72dfdd90943ac345c0f66eff0d87c72531e9108c668a9eae60',
+              '.github/trusted-ci/workflows.test.cjs': 'b20a9cb48f3471bca59b7c869ad0da2ec93a4b74d45e83cc837922c7d6f9c87a',
               '.github/trusted-ci/trivyignore': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
               '.github/trusted-ci/scan-tree.cjs': '815aec01051ecee9ba0a2d7d592f8aeebf93a82ea89a986556f773dc2f8c81e3',
               '.github/trusted-ci/aislop.test.cjs': '17bcdfe2e89570b7c8ea51b707c0400db06f3345d70101c4d7eb668774772084',
@@ -1268,7 +1268,7 @@ jobs:
         run: |
           set -euo pipefail
           cat <<'POLICY_SOURCE' >> "$RUNNER_TEMP/policy_guard.py"
-              '.github/scripts/package.json': '7380e39336e36df7ab3a516d950605449e9b5442a1303fb51e0f4feed05934fa',
+              '.github/scripts/package.json': '9ac919d8239b12bb54f1ae89dd5fea4b2ff88894428da4b3cd18983bc7a72855',
               '.github/scripts/combination.cjs': '7866bdaf091681673f643b9e70221ff3d828e2198dfb5a41bd5bb3da6ee94850',
               '.github/scripts/combination-smoke.sh': '6fe4bc2445f0ae10c4443556757bdb0a83e00b0861f4ab72b4d6c484ad575cbb',
               '.github/scripts/combination-smoke.mjs': '246a2a97f2190cf2548733c4836ec1029b0d38e0021a59c8053178fd325081c1',

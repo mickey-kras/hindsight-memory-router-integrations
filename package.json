@@ -80,6 +80,7 @@
     "@vectorize-io/hindsight-agent-sdk": {
       "@vectorize-io/hindsight-client": "1.1.0"
     },
-    "ip-address": ">=10.7.4 <11.0.0"
+    "ip-address": ">=10.7.4 <11.0.0",
+    "tar": "8.0.5"
   }
 }

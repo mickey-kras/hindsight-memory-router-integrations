@@ -10,6 +10,7 @@
       "@sigstore/core": "3.2.1"
     },
     "glob": "14.0.6",
-    "minimatch": "11.0.10"
+    "minimatch": "11.0.10",
+    "tar": "8.0.5"
   }
 }
