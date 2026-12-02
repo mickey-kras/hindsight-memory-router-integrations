@@ -51,10 +51,12 @@ vi.mock("node:module", () => ({
 
 const router = "https://router.example.test/prefix";
 const token = `mrh_${"a".repeat(32)}_${"b".repeat(64)}`;
+// One expiry for the whole file: the mock router and the assertions must agree across a second boundary.
+const sessionExpiresAt = Math.floor(Date.now() / 1000) + 3500;
 const session = () => ({
   token,
   principal_id: "human-example",
-  expires_at: Math.floor(Date.now() / 1000) + 3500,
+  expires_at: sessionExpiresAt,
   routerUrl: router,
 });
 const realFetch = globalThis.fetch;
