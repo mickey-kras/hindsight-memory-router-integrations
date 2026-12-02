@@ -989,6 +989,8 @@ jobs:
                       value = dict(step)
                       if isinstance(value.get('uses'), str):
                           value['uses'] = re.sub(r'@[0-9a-f]{40}$', '@PINNED', value['uses'])
+                      if trusted_tooling_ref(step):
+                          value['with'] = {**value['with'], 'ref': '@PINNED'}
                       return value
                   remaining = iter(step_contract(step) for step in iter_steps(current))
                   for step in iter_steps(previous):
@@ -996,6 +998,7 @@ jobs:
                       if not any(candidate == expected for candidate in remaining):
                           fail(f'{path}: required steps of {name} must retain their commands and controls')
                           break
+              check_trusted_tooling_refs(path, baseline, doc)
               for name, job in iter_jobs(doc):
                   if job.get('permissions') != previous_jobs.get(name, {}).get('permissions'):
                       fail(f'{path}: reviewed changes must preserve job permissions')
@@ -1233,7 +1236,7 @@ jobs:
               '.ste.yml': '15f7ba5edd8c302b63642715020d62898623c098833d2fa4f200cbf7758f668c',
               '.vale.ini': 'a065a9c5134a7c47c9b3a35f76a4945c7fc203358a1f4e211e530e11859703d0',
               '.vale/styles/config/vocabularies/Project/accept.txt': '3b3aca4e207bf30940fa2e078dcacc4d8dca32ee0b31240360925653655c8768',
-              '.github/scripts/ci-admission.test.py': 'd4c07cbc430117b6ab4eeaadd3c03b891f69957bf87aab34b703ed0f05362c47',
+              '.github/scripts/ci-admission.test.py': '8189483dddd4c86dd234da00982fdcbdc1b09371febb677cefdda5cf1b326217',
               '.github/trusted-ci/security-permissions.test.cjs': '684264bd16888d0d9ffe7df823fe9eaf45f4165ad4bd2d7f369b71f876203768',
               '.github/trusted-ci/gitleaks.test.cjs': '77e8bce1d7ad42dfc6ab4d3fd5791b3a04c0e6c0566cae4e3d4cb6191fa68ff2',
               '.github/trusted-ci/policy.test.py': '977628dd9e7a5b48f94a54f3eef8583e786cbb7557f77af27f0e242bc7a72520',
@@ -1413,6 +1416,33 @@ jobs:
               if not content.strip() and not (content == '' and RELEASE_SOURCE_HASHES.get(path) == hashlib.sha256(b'').hexdigest()):
                   raise RuntimeError(f'{path}: empty content at head')
               return content
+          def trusted_tooling_ref(step):
+              # The pinned checkout of this repository's reviewed scanner tooling.
+              options = step.get('with')
+              if not str(step.get('uses', '')).startswith('actions/checkout@') or not isinstance(options, dict):
+                  return None
+              repository = f'{os.environ["OWNER"]}/{os.environ["REPO"]}'
+              if options.get('repository') != repository or options.get('path') != 'trusted':
+                  return None
+              ref = options.get('ref')
+              return ref if isinstance(ref, str) and re.fullmatch(r'[0-9a-f]{40}', ref) else None
+
+          def check_trusted_tooling_refs(path, baseline, doc):
+              # An approved head may move the scanner tooling pin only to a commit it contains.
+              previous = {trusted_tooling_ref(step) for _, job in iter_jobs(baseline) for step in iter_steps(job)}
+              head = pr_context['head']['sha']
+              for _, job in iter_jobs(doc):
+                  for step in iter_steps(job):
+                      ref = trusted_tooling_ref(step)
+                      if ref is None or ref in previous:
+                          continue
+                      try:
+                          status = api_json(f'compare/{ref}...{head}').get('status')
+                      except Exception:
+                          status = None
+                      if status not in ('ahead', 'identical'):
+                          fail(f'{path}: trusted tooling ref {ref} must be a commit of the approved head')
+
           def main():
               global review_admitted
               head_sha, author_association, author_login = resolve_pr_context()
