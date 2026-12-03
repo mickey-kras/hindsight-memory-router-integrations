@@ -1,12 +1,12 @@
 {
   "name": "@mickey-kras/hindsight-memory-router-openclaw",
-  "version": "0.14.26",
+  "version": "0.14.27",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@mickey-kras/hindsight-memory-router-openclaw",
-      "version": "0.14.26",
+      "version": "0.14.27",
       "license": "MIT",
       "dependencies": {
         "@vectorize-io/hindsight-agent-sdk": "0.1.1",
@@ -17,7 +17,7 @@
         "@biomejs/biome": "2.6.9",
         "@types/node": "22.20.7",
         "@vitest/coverage-v8": "5.1.2",
-        "aislop": "0.23.1",
+        "aislop": "0.24.0",
         "typescript": "^7.0.2",
         "vitest": "^5.0.0"
       },
@@ -2326,9 +2326,9 @@
       }
     },
     "node_modules/aislop": {
-      "version": "0.23.1",
-      "resolved": "https://registry.npmjs.org/aislop/-/aislop-0.23.1.tgz",
-      "integrity": "sha512-7jGeoCIcemeUxuLTImohrn/RBNq5drcGC00nOeO22ftapbYympRHEgr+MOq3KB7/AtJffoT8Q70DPCN2VK09fg==",
+      "version": "0.24.0",
+      "resolved": "https://registry.npmjs.org/aislop/-/aislop-0.24.0.tgz",
+      "integrity": "sha512-jjZoXKG8WN5U51/kQURU1VqGHR6mVJYrzNW7J+RynD/UfJ70SI4H9KQZ4X1L7O98L0XIaioNaa5xwCfftv5DYA==",
       "dev": true,
       "license": "MIT",
       "dependencies": {
