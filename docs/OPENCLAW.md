@@ -21,7 +21,7 @@ Compare the hash of the file with the `PACKAGE_SHA256` entry of that release. Th
 openclaw plugins install /absolute/path/downloaded-openclaw.tgz
 ```
 
-OpenClaw can need a newer Node.js version than this package's minimum. At the root entrypoint, the package supports ESM imports and CommonJS `require()` on Node.js 22.14.0 or later. Use `./hosted` for ESM imports.
+OpenClaw can need a newer Node.js version than this package's minimum. At the root entrypoint, the package supports ESM imports and CommonJS `require()` on Node.js 22.14.0 or later. Node.js 23 needs version 23.6.0 or later. Use `./hosted` for ESM imports.
 
 The OpenClaw retain queue does not support Windows. Native lock ownership and crash recovery have verification on Linux. The process-lock tests need POSIX signals. Use a local filesystem with OS file-lock support.
 
