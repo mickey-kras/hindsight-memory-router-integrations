@@ -1791,7 +1791,7 @@ diff --git a/package-lock.json b/npm-shrinkwrap.json
 similarity index 74%
 rename from package-lock.json
 rename to npm-shrinkwrap.json
-index db7c1f9..bf9c805 100644
+index db7c1f9..fc3556b 100644
 --- a/package-lock.json
 +++ b/npm-shrinkwrap.json
 @@ -1,4 +1,4 @@
@@ -1799,18 +1799,18 @@ index db7c1f9..bf9c805 100644
 -  "name": "@vectorize-io/hindsight-coding-agents",
 -  "version": "0.8.2",
 +  "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+  "version": "0.8.28",
++  "version": "0.8.29",
    "lockfileVersion": 3,
 @@ -7,4 +7,12 @@
      "": {
 -      "name": "@vectorize-io/hindsight-coding-agents",
 -      "version": "0.8.2",
 +      "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+      "version": "0.8.28",
++      "version": "0.8.29",
 +      "dependencies": {
 +        "@modelcontextprotocol/sdk": "^1.32.1",
 +        "@napi-rs/keyring": "2.1.2",
-+        "fs-native-extensions": "1.5.5",
++        "fs-native-extensions": "1.6.0",
 +        "jsonc-parser": "^3.3.1",
 +        "smol-toml": "^1.9.1",
 +        "zod": "^4.6.7"
@@ -4000,7 +4000,7 @@ index db7c1f9..bf9c805 100644
 -        "node": ">=8"
 +        "node": ">=20.19.0"
        }
-@@ -3707,151 +3418,55 @@
+@@ -3707,157 +3418,61 @@
      },
 -    "node_modules/cacache/node_modules/balanced-match": {
 -      "version": "4.0.4",
@@ -4096,8 +4096,9 @@ index db7c1f9..bf9c805 100644
        },
        "funding": {
 -        "url": "https://github.com/sponsors/isaacs"
--      }
--    },
++        "url": "https://paulmillr.com/funding/"
+       }
+     },
 -    "node_modules/cacache/node_modules/path-scurry": {
 -      "version": "2.0.2",
 -      "resolved": "https://registry.npmjs.org/path-scurry/-/path-scurry-2.0.2.tgz",
@@ -4180,13 +4181,13 @@ index db7c1f9..bf9c805 100644
 -      "license": "BlueOak-1.0.0",
 -      "engines": {
 -        "node": ">=18"
-+        "url": "https://paulmillr.com/funding/"
-       }
-@@ -3859,5 +3474,5 @@
-     "node_modules/ci-info": {
+-      }
+-    },
+-    "node_modules/ci-info": {
 -      "version": "4.4.0",
 -      "resolved": "https://registry.npmjs.org/ci-info/-/ci-info-4.4.0.tgz",
 -      "integrity": "sha512-77PSwercCZU2Fc4sX94eF8k8Pxte6JAwL4/ICZLFjJLqegs7kCuAsqqj/70NQF6TvDpgFjkubQB2FW2ZZddvQg==",
++    "node_modules/ci-info": {
 +      "version": "4.5.0",
 +      "resolved": "https://registry.npmjs.org/ci-info/-/ci-info-4.5.0.tgz",
 +      "integrity": "sha512-d1uM8k5UZEyPza1n/MG3ko8nKupKN0KJpFsipgPcgaCCvV+IqIfJ+NzTjetlLM+UcXZx3+cLrNr76+eAO7G1Mw==",
@@ -4480,9 +4481,9 @@ index db7c1f9..bf9c805 100644
 @@ -4596,2 +4147,12 @@
      },
 +    "node_modules/fs-native-extensions": {
-+      "version": "1.5.5",
-+      "resolved": "https://registry.npmjs.org/fs-native-extensions/-/fs-native-extensions-1.5.5.tgz",
-+      "integrity": "sha512-4NuXnoXHdw6IeYb+5czkX23Jb9nZWZJ5+pvA3ixJtQ7EPrZUSRT4rk5UYkpDYtXiQNzC6mFOpLoJ6bT+I8K5cw==",
++      "version": "1.6.0",
++      "resolved": "https://registry.npmjs.org/fs-native-extensions/-/fs-native-extensions-1.6.0.tgz",
++      "integrity": "sha512-dBS7ZlniT1kbkXQl3xn30X0ukUXGTn7sExgPI474lGkGr+sfB3rcIOgaFKibQwTqbrjekj46cnCGo9U+BXhODA==",
 +      "license": "Apache-2.0",
 +      "dependencies": {
 +        "require-addon": "^1.1.0",
@@ -5391,12 +5392,11 @@ index db7c1f9..bf9c805 100644
 +      "integrity": "sha512-SQ52jEncXxbMCzJuY2A/jGIbbAu6NYsBWW7grz2pNE+EnzQdoGaoBfpk4qC/opE7qiUcGmGgaGIz5EoHdS1O9w==",
        "dev": true,
 -      "license": "MIT"
--    },
 +      "license": "MIT",
 +      "engines": {
 +        "node": ">=20.0.0"
 +      }
-+    },
+     },
      "node_modules/tinyexec": {
 -      "version": "0.3.2",
 -      "resolved": "https://registry.npmjs.org/tinyexec/-/tinyexec-0.3.2.tgz",
@@ -6206,7 +6206,7 @@ index db7c1f9..bf9c805 100644
 -      "dev": true,
        "license": "ISC",
 diff --git a/package.json b/package.json
-index 93436a9..3985e2c 100644
+index 93436a9..fe2abb5 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,8 +1,8 @@
@@ -6214,7 +6214,7 @@ index 93436a9..3985e2c 100644
 -  "name": "@vectorize-io/hindsight-coding-agents",
 -  "version": "0.8.2",
 +  "name": "@mickey-kras/hindsight-memory-router-coding-agents",
-+  "version": "0.8.28",
++  "version": "0.8.29",
    "repository": {
      "type": "git",
 -    "url": "https://github.com/vectorize-io/hindsight.git",
@@ -6244,7 +6244,7 @@ index 93436a9..3985e2c 100644
 +  "dependencies": {
 +    "@modelcontextprotocol/sdk": "^1.32.1",
 +    "@napi-rs/keyring": "2.1.2",
-+    "fs-native-extensions": "1.5.5",
++    "fs-native-extensions": "1.6.0",
 +    "jsonc-parser": "^3.3.1",
 +    "smol-toml": "^1.9.1",
 +    "zod": "^4.6.7"
