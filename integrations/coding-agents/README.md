@@ -2,7 +2,7 @@
 
 [Documentation](../../docs/README.md) | [Repository](../../README.md)
 
-Use Node.js 22.14.0 or later, an HTTPS endpoint for Memory Router and matching server grants. For source maintenance, see [upstream upgrades](../../docs/UPGRADING.md) and [build instructions](../../docs/DEVELOPMENT.md).
+Use Node.js 22.14.0 or later, an HTTPS endpoint for Memory Router and matching server grants. Node.js 23 needs version 23.6.0 or later. For source maintenance, see [upstream upgrades](../../docs/UPGRADING.md) and [build instructions](../../docs/DEVELOPMENT.md).
 
 ## Configure the harness
 

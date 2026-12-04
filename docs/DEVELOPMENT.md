@@ -4,7 +4,7 @@
 
 Use Node.js 22.23.3 and npm 11.19.1, matching CI, for development and builds.
 For the coding-agent build, use a Node.js version in this range: `^22.18.0 || ^24.11.0 || >=26.0.0`.
-Installed packages continue to support Node.js 22.14.0 or later. From the repository root:
+Installed packages continue to support Node.js 22.14.0 or later. Node.js 23 needs version 23.6.0 or later. From the repository root:
 
 ```sh
 npm ci
