@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const manifest = JSON.parse(readFileSync("package.json", "utf8"));
-assert.equal(`>=${process.versions.node}`, manifest.engines.node, "run with the advertised minimum Node.js version");
+assert.ok(
+  manifest.engines.node.startsWith(`^${process.versions.node} || `),
+  "run with the advertised minimum Node.js version",
+);
 const artifact = resolve("packages", `${manifest.name.slice(1).replace("/", "-")}-${manifest.version}.tgz`);
 const directory = mkdtempSync(join(tmpdir(), "router-runtime-contract-"));
 try {

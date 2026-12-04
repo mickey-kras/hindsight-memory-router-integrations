@@ -2,7 +2,7 @@
 
 [Documentation](README.md) | [Repository](../README.md)
 
-You need Node.js 22.14.0 or later and an HTTPS endpoint for Memory Router.
+You need Node.js 22.14.0 or later and an HTTPS endpoint for Memory Router. Node.js 23 needs version 23.6.0 or later.
 You also need server-side grants for the principal, banks and scopes.
 
 Install an exact published version with the [OpenClaw plugin CLI](https://docs.openclaw.ai/cli/plugins/install):
