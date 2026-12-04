@@ -1,6 +1,6 @@
 # Hosted application client
 
-You need Node.js 22.12.0 or later and an HTTPS endpoint for Memory Router.
+You need Node.js 22.14.0 or later and an HTTPS endpoint for Memory Router.
 You also need server-side grants for the principal, banks and scopes.
 
 Install an exact published version:
