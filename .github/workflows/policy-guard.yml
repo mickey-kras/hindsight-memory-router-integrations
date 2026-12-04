@@ -928,7 +928,7 @@ jobs:
           AUTOMATION_SHAPES = {
               '.github/workflows/docs-ste.yml': ('28c93b5213df65323768e136417909b78626406b480bb5dfca7d0fe4a1785f00',),
               '.github/workflows/trusted-codeql.yml': ('c7a5be798115be782ff964c3df6686fe7a0726ab08342c5bbd42bc1658424ce3',),
-              '.github/workflows/trusted-ci.yml': ('74959727e9ae08b7906885a6239388cde6ea70a9e3aa65cba8e2cc1ade8bd83b',),
+              '.github/workflows/trusted-ci.yml': ('bcbd98a4a0303a8aa514fb21f7473e0c6c5cc043ea211d3f40467e8813702667',),
               '.github/workflows/trusted-aislop.yml': ('07f0ff349256ed86607fce7bc0f59ad46faa2eccf40f57d865325f9ecd23506c',),
               '.github/workflows/ci.yml': ('2bf0caf72e362f235237c0ae3a7eac4902d0aa663ac4abe441578ea01123f9cf',),
               '.github/workflows/main.yml': ('701904bb94178968b8e8e6b7324a0bc4eae0a7e57d3f8bf92fcf5775a895ba23',),

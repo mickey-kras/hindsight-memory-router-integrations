@@ -27,7 +27,7 @@ The two release packages are OpenClaw and coding agents. The coding-agents packa
 
 ## Install
 
-You need Node.js 22.12.0 or later and an HTTPS endpoint for Memory Router. You also need server-side grants for the principal, banks and scopes.
+You need Node.js 22.14.0 or later and an HTTPS endpoint for Memory Router. You also need server-side grants for the principal, banks and scopes.
 
 Install an exact published version from npm. These commands use the versions of release [v0.2.12](https://github.com/mickey-kras/hindsight-memory-router-integrations/releases/tag/v0.2.12). For a different release, use the versions in its release notes.
 

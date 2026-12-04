@@ -4,7 +4,7 @@
 
 Use Node.js 22.23.3 and npm 11.19.1, matching CI, for development and builds.
 For the coding-agent build, use a Node.js version in this range: `^22.18.0 || ^24.11.0 || >=26.0.0`.
-Installed packages continue to support Node.js 22.12.0 or later. From the repository root:
+Installed packages continue to support Node.js 22.14.0 or later. From the repository root:
 
 ```sh
 npm ci
@@ -24,7 +24,7 @@ Test TypeScript checks and upstream TypeScript checks stay separate.
 ## Test families and CI selection
 
 `npm test` selects only the root Vitest suite. Python, `node:test`, coding-agent tests and packaged-runtime checks have separate commands. After the two `npm ci` commands above, run the commands below from the repository root.
-CI uses Node.js 22.23.3 and npm 11.19.1 for tooling. The packed minimum-runtime check separately uses exactly Node.js 22.12.0.
+CI uses Node.js 22.23.3 and npm 11.19.1 for tooling. The packed minimum-runtime check separately uses exactly Node.js 22.14.0.
 
 | Family | Command | Selection and boundary |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ These need prepared artifacts or services in addition to installed dependencies:
 | Check | Command | Prerequisites and CI boundary |
 | --- | --- | --- |
 | Packed coding-agent installation | `node --test .github/scripts/coding-installer-smoke.mjs` | Coding-agent package built and packed into `packages/`, with matching `PACKAGE_SHA256`. Tests installation from a verified local tarball and loopback URL. Runs in [trusted-ci.yml](../.github/workflows/trusted-ci.yml) after package verification. |
-| Minimum supported runtime and consumer types | `node scripts/verify-runtime-contract.mjs` | Run with exactly Node.js 22.12.0 and a freshly packed OpenClaw tarball. Installs into an isolated consumer and checks CommonJS and ESM exports, hosted entry point and production declaration dependencies. Requires npm registry access. |
+| Minimum supported runtime and consumer types | `node scripts/verify-runtime-contract.mjs` | Run with exactly Node.js 22.14.0 and a freshly packed OpenClaw tarball. Installs into an isolated consumer and checks CommonJS and ESM exports, hosted entry point and production declaration dependencies. Requires npm registry access. |
 | Packaged clients with router and Hindsight | `bash .github/scripts/combination-smoke.sh` | The `release combination` job in [trusted-ci.yml](../.github/workflows/trusted-ci.yml) prepares pinned packages. It creates a checkout of the matching router harness in `.router`. It sets the resolved image, version and runner environment. Requires Docker Compose, OpenSSL and image and registry access. See [release verification](RELEASING.md). This is the live service boundary, separate from synthetic client tests and `combination.test.cjs`. |
 
 ### Router route permissions
