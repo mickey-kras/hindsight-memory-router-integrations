@@ -13,6 +13,7 @@
   { "method": "DELETE", "route": "config", "access": "write", "scope": "bank.config.write" },
   { "method": "GET", "route": "stats", "access": "read", "scope": "bank.config.read" },
   { "method": "GET", "route": "stats/memories-timeseries", "access": "read", "scope": "bank.config.read" },
+  { "method": "GET", "route": "stats/summary", "access": "read", "scope": "memory.recall" },
   { "method": "GET", "route": "tags", "access": "read", "scope": "bank.config.read" },
   { "method": "GET", "route": "graph", "access": "read", "scope": "memory.recall" },
   { "method": "POST", "route": "consolidate", "access": "write", "scope": "bank.admin" },
